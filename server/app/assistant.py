@@ -164,13 +164,13 @@ def detect_objects_now(frame):
     """Run YOLO on the "now" frame right away (~0.15 s), before the model call, so the model
     gets the objects as evidence (the vision lanes may not have reached this frame yet).
     Fills frame["objects"] / frame["caption"]. Returns the objects ([] if none or on error)."""
-    image = storage.load_image(frame["image_path"])
-    if image is None:
-        return []
     try:
+        image = storage.load_image(frame["image_path"])  # may raise if MinIO is down
+        if image is None:
+            return []
         objects = vision.detect_objects(image)
     except Exception:
-        log.exception("YOLO failed on the 'now' frame %d", frame["id"])
+        log.exception("Could not load or run YOLO on the 'now' frame %d", frame["id"])
         return []
     frame["objects"], frame["caption"] = objects, vision.build_caption(objects)
     return objects
@@ -261,7 +261,8 @@ def describe_frames(frames):
     Only the first MAX_IMAGES_PER_QUESTION frames are sent as images; the others as text only."""
     lines = []
     for i, f in enumerate(frames):
-        has_image = "image attached" if i < config.MAX_IMAGES_PER_QUESTION else "text only, no image"
+        attached = i < config.MAX_IMAGES_PER_QUESTION and not f.get("image_missing")
+        has_image = "image attached" if attached else "text only, no image"
         start = f'Frame {f["id"]} ({has_image}, seen {f["age_seconds"]:.0f} seconds ago): '
         # A live frame was stored a moment ago: OCR has not run yet, so an empty ocr_text does
         # NOT mean "no text". Let the model read the image itself. (YOLO did run: see retrieve_now.)
@@ -284,8 +285,29 @@ def encode_jpeg(image, max_width):
 
 
 def load_jpeg(image_path, max_width):
-    """Read a stored frame as JPEG bytes, made at most `max_width` pixels wide."""
-    return encode_jpeg(storage.load_image(image_path), max_width)
+    """Read a stored frame as JPEG bytes, made at most `max_width` pixels wide.
+    Returns None if the image is gone or storage (MinIO) is down: the caller then sends
+    that frame as text only, instead of failing the whole question."""
+    try:
+        image = storage.load_image(image_path)
+    except Exception as error:
+        log.warning("Could not load image %s (%s): sending it as text only", image_path, error)
+        return None
+    return encode_jpeg(image, max_width) if image is not None else None
+
+
+def load_images(frames):
+    """JPEGs of the first MAX_IMAGES_PER_QUESTION frames (most relevant first).
+    A frame whose image cannot be loaded is marked image_missing (describe_frames then says
+    "text only") and skipped."""
+    images = []
+    for f in frames[:config.MAX_IMAGES_PER_QUESTION]:
+        jpeg = load_jpeg(f["image_path"], config.GEMINI_IMAGE_WIDTH)
+        if jpeg is None:
+            f["image_missing"] = True
+        else:
+            images.append(jpeg)
+    return images
 
 
 def next_key_index():
@@ -400,9 +422,8 @@ def generate_answer(question, language, frames, deadline, route=None):
     Returns (answer text, model name), or (None, "none") if both failed: the caller then
     says "I'm not sure"."""
     global last_model_used
+    images = load_images(frames)  # first: it marks frames whose image is missing
     system_prompt, user_text = build_prompts(question, language, frames, route)
-    images = [load_jpeg(f["image_path"], config.GEMINI_IMAGE_WIDTH)
-              for f in frames[:config.MAX_IMAGES_PER_QUESTION]]  # most relevant first
 
     if config.GEMINI_API_KEY:
         stop_at = min(deadline, time.monotonic() + config.GEMINI_BUDGET_SECONDS)

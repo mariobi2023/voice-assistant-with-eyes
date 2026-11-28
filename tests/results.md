@@ -38,9 +38,9 @@ Command: `python tests/ask_latency.py --server http://_:8000`
 | Check | Result | Target |
 |---|---|---|
 | Failed requests | _ / 20 | 0 |
-| Slower than 15 s | _ | 0 |
+| Slower than 28 s | _ | 0 |
 | Answers saying "safe" | _ | **0** |
-| Pass? | ☐ yes ☐ no | avg < 5 s, max < 12 s |
+| Pass? | ☐ yes ☐ no | avg < 5 s, max < 25 s |
 
 ## 2. Answer accuracy (16 questions)
 

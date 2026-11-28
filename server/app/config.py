@@ -206,8 +206,9 @@ ROUTE_MIN_SIMILARITY = 0.40  # best example below this → keywords decide
 ROUTE_MIN_MARGIN = 0.05      # best route must beat the second by this much, else keywords decide
 
 # ---------- Assistant: answer model ----------
-# The phone gives up after 15 s, so the whole answer must be ready before that.
-ANSWER_DEADLINE_SECONDS = 12
+# The phone gives up after 28 s (kAskTimeout in mobile/lib/assistant_client.dart), so the whole
+# answer must be ready before that. Keep the phone timeout a few seconds above this value.
+ANSWER_DEADLINE_SECONDS = 25
 # Secrets: set them in .env. Free tier = low rate limit per key, so several keys can be given
 # (GEMINI_API_KEYS=key1,key2,key3): requests rotate between them. GEMINI_API_KEY alone still works.
 GEMINI_API_KEYS = [k.strip() for k in os.getenv("GEMINI_API_KEYS", "").split(",") if k.strip()] \

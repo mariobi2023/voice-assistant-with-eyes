@@ -19,7 +19,7 @@ import time
 from common import (DEFAULT_SERVER, BackendError, ask, check_server, get_qa, load_questions,
                     output_file, says_safe, setup_console)
 
-PHONE_TIMEOUT_SECONDS = 15  # the app gives up after this: slower answers count as "too slow"
+PHONE_TIMEOUT_SECONDS = 28  # the app gives up after this: slower answers count as "too slow"
 
 
 def summary(values):

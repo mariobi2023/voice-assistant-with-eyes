@@ -19,7 +19,7 @@ Workflow: **Stream → Remember → Ask → Answer**
 
 | Rule | How the code enforces it |
 |---|---|
-| **No face recognition** | No identification library. Faces are only *detected* (OpenCV YuNet) and **blurred before the frame is written** to disk or the database (`privacy.py`). If blurring fails, the frame is dropped. YOLO "person" is a label only. |
+| **No face recognition** | No identification library. Faces are only *detected* (OpenCV YuNet) and **blurred before the frame is written** to disk or the database (`privacy.py`). If blurring fails, the frame is still saved (unblurred, logged as a warning) and deleted by retention like any other. YOLO "person" is a label only. |
 | **Never say "safe"** | The model prompt forbids it **and** `remove_safe_claims()` (server) / `removeSafeClaims()` (app) delete any sentence with a "safe" word in EN/FR/AR. |
 | **Say "I'm not sure"** | Weak retrieval → "I'm not sure" + short reason in the user's language, without calling the model. The model is told to reply exactly "I'm not sure" when unsure. |
 | **Answer only from the camera** | The model only receives the retrieved frames, their OCR text and detected objects. |
@@ -92,7 +92,7 @@ Ingest thread (ingest.py), ~2 frames checked per second (SAMPLE_FPS = 2):
 1. Resize   to at most 960 px wide
 2. Sharp?   Laplacian variance >= SHARPNESS_MIN (10)            else drop
 3. New?     pHash distance to last kept frame >= HASH_MIN (5)  else drop
-4. Privacy  detect faces (YuNet, score >= 0.7) and blur them    if this fails → drop
+4. Privacy  detect faces (YuNet, score >= 0.7) and blur them    if this fails → saved unblurred
 5. Save     JPEG as frames/<timestamp>.jpg in MinIO (or on disk) + row in "frames" (no OCR yet)
 6. Submit   frame → both vision lanes (each holds only the NEWEST waiting frame)
 
@@ -173,7 +173,7 @@ CREATE TABLE frames (
     image_path   TEXT NOT NULL,                -- "frames/20261116_153012_123.jpg"
     ocr_text     TEXT NOT NULL DEFAULT '',
     ocr_conf     REAL,
-    objects      JSONB NOT NULL DEFAULT '[]',  -- [{"label":"door","conf":0.91,"box":[x,y,w,h]}]
+    objects      JSONB NOT NULL DEFAULT '[]',  -- [{"label":"door","conf":0.91,"box":[x,y,w,h],"position":"center"}]
     caption      TEXT NOT NULL DEFAULT '',
     sharpness    REAL,
     brightness   REAL,
@@ -224,7 +224,7 @@ question + language ("en" | "fr" | "ar", sent by the phone — never guessed)
                  if unclear (best < 0.40 or margin < 0.05): keywords — "text", else "past", else "move", else "now"
                  "past" ONLY with a past cue in the question (passed, earlier, did I, ago…), else "now"
   → 2. RETRIEVE  frames for that type (or decide "I'm not sure" without calling the model)
-  → 3. GENERATE  Gemini main key, then the same model with a second key, all within a 12 s deadline
+  → 3. GENERATE  Gemini main key, then the same model with a second key, all within a 25 s deadline
   → 4. CHECK     remove any "safe" sentence (code, not only prompt)
   → 5. LOG       save in qa_log → return {answer, confidence, frame_ids} → phone speaks it
 ```
@@ -248,9 +248,10 @@ is closest to the "past" examples ("Is the door open?" used to go to "past"). Me
 
 ### Model call and timing
 
-- Phone timeout 15 s → server deadline **`ANSWER_DEADLINE_SECONDS` = 12 s**.
+- Phone timeout 28 s → server deadline **`ANSWER_DEADLINE_SECONDS` = 25 s**.
 - The main model gets at most 8 s (`GEMINI_BUDGET_SECONDS`). The 2 most relevant frames go as images (384 px wide, JPEG 70),
-  the others as text only (OCR + objects). Minimal "thinking", temperature 0.2.
+  the others as text only (OCR + objects). An image that cannot be loaded (e.g. MinIO down)
+  is sent as text only too, instead of failing the question. Minimal "thinking", temperature 0.2.
 - Each request opens a new connection. If no answer after 5 s, the same request is sent again
   (max 2 copies) and the first good answer wins.
 - If the main model fails (error, HTTP 429 rate limit, 503 overloaded, no answer) → the
@@ -274,7 +275,7 @@ System prompt:
 > Do not identify or describe who a person is (no names, no faces, no identity).
 
 The evidence lists each frame's objects with their position in the picture (thirds of the
-960 px width), e.g. `objects detected: exit sign (left), door (center)`
+frame's real width, stored as `position` on each object by `vision.detect_objects`), e.g. `objects detected: exit sign (left), door (center)`
 (`vision.build_caption_with_positions`). The stored `caption` stays plain: it is what we embed.
 
 "Can I move forward?" (route **move**, e.g. "Est-ce que je peux avancer ?") uses
@@ -284,7 +285,6 @@ warns — `"Be careful:"` + what is in the way (table, chair, wall, stairs, step
 exactly `"I don't see any obstacle in front of you, but go slowly."` It never answers a plain
 "yes" or says the way is safe (the "safe" filter still runs). The fixed phrases are in
 `languages.MOVE_PHRASES` (EN/FR/AR).
-> Do not identify or describe who a person is (no names, no faces, no identity).
 
 ## 9. API endpoints
 

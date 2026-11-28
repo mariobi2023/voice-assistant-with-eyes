@@ -17,7 +17,7 @@ from pathlib import Path
 TESTS_DIR = Path(__file__).resolve().parent
 OUTPUT_DIR = TESTS_DIR / "output"  # raw results (git-ignored)
 DEFAULT_SERVER = "http://localhost:8000"
-ASK_TIMEOUT_SECONDS = 20  # the phone gives up after 15 s; we wait a bit longer to measure
+ASK_TIMEOUT_SECONDS = 33  # the phone gives up after 28 s; we wait a bit longer to measure
 
 
 class BackendError(Exception):

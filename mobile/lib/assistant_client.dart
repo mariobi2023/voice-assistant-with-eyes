@@ -12,7 +12,7 @@ import 'package:http/http.dart' as http;
 import 'languages.dart';
 
 const int kBackendPort = 8000;
-const Duration kAskTimeout = Duration(seconds: 15); // the server answers within 12 s
+const Duration kAskTimeout = Duration(seconds: 28); // the server answers within 25 s
 const int kMaxQuestionLength = 500; // the server refuses longer questions (HTTP 422)
 
 class AskResult {
@@ -57,7 +57,7 @@ Future<AskResult> askBackend(String serverIp, String question, AppLanguage lang)
         )
         .timeout(kAskTimeout);
   } on TimeoutException {
-    throw const AskException(AskFailure.timeout, 'no answer within 15 s');
+    throw const AskException(AskFailure.timeout, 'no answer within 28 s');
   } on SocketException catch (e) {
     throw AskException(AskFailure.unreachable, e.message); // wrong IP, other Wi-Fi, server off
   } on http.ClientException catch (e) {

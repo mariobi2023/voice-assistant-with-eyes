@@ -103,7 +103,7 @@ Why: free tools, run on a normal laptop CPU, multilingual.
 - Gemini gets the 2 best frames + OCR + objects; answer in max 2 sentences, in the user's
   language. If it fails, another Gemini model with a second key answers; if both fail,
   the assistant says "I'm not sure".
-- Whole answer in under 12 s (the phone waits 15 s).
+- Whole answer in under 25 s (the phone waits 28 s).
 
 **Speaker:** Mario
 

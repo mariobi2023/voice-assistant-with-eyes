@@ -228,9 +228,10 @@ class Ingestor:
                     log.warning("Video frozen for %.0f s (sender probably changed resolution), reconnecting",
                                 config.FREEZE_SECONDS)
                     return "frozen"
-                # A copy, because process_frame may blur faces in `frame` in place.
-                self._latest = (frame.copy(), now)
-                self.process_frame(frame)
+                # process_frame may blur faces IN PLACE, so it gets a copy. The original stays
+                # untouched: it is the live picture AND _prev_frame for the freeze check above.
+                self._latest = (frame, now)
+                self.process_frame(frame.copy())
                 checked += 1
 
             # Update the measured fps every 5 seconds.
@@ -277,12 +278,13 @@ class Ingestor:
                 return None
 
         # Privacy: blur faces BEFORE anything is written to disk or the database.
-        # If blurring fails we drop the frame: never store an unblurred face.
+        # If blurring fails the frame is still saved (unblurred), so the assistant keeps working;
+        # retention deletes it after RETENTION_MINUTES like every other frame.
         try:
             faces = privacy.blur_faces(frame)
-        except Exception:
-            log.exception("Frame dropped: face blurring failed")
-            return None
+        except Exception as error:
+            log.warning("Face blurring failed, frame saved WITHOUT blurring: %s", error)
+            faces = 0
 
         # Kept: save it (MinIO or disk, see storage.py) and remember its hash for the next comparison.
         try:
@@ -462,7 +464,7 @@ def capture_live_frame():
     if _running_ingestor is None:
         return None
     info = _running_ingestor.keep_live_frame()
-    if not info or "id" not in info:  # dropped (blurry / face blur failed) or database error
+    if not info or "id" not in info:  # dropped (blurry / storage down) or database error
         return None
     return db.get_frame(info["id"])
 
@@ -477,7 +479,7 @@ def start_pipeline():
     try:
         privacy.get_face_detector()  # load (or download) now, so the first frame is not slow
     except Exception:
-        log.exception("Face detector not available: frames will be dropped until it loads")
+        log.exception("Face detector not available: frames are saved WITHOUT blurring until it loads")
 
     vision_worker = VisionWorker()
     vision_worker.start()  # loads the models (can take ~30 s the first time: downloads)

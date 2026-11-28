@@ -293,9 +293,12 @@ def read_frame_text(frame, objects=None, whole_frame=True):
 # ---------- Object detection ----------
 
 def detect_objects(frame, model_name=None):
-    """Find our custom classes. Returns [{"label", "conf", "box": [x, y, w, h]}], best first.
+    """Find our custom classes. Returns [{"label", "conf", "box": [x, y, w, h], "position"}], best first.
+    position = "left" / "center" / "right", from the REAL width of this frame (the stream may be
+    narrower than FRAME_MAX_WIDTH, e.g. 640 px when WebRTC lowers the resolution on weak Wi-Fi).
     model_name: None = the live model (YOLO_MODEL); the benchmark passes other models."""
     model = get_yolo_model(model_name)
+    frame_width = frame.shape[1]
     lowest = min([config.YOLO_MIN_CONF, *config.YOLO_CLASS_MIN_CONF.values()])
     with _yolo_lock:  # ask for everything above the LOWEST threshold, filter per class below
         result = model.predict(frame, conf=lowest, imgsz=config.YOLO_IMAGE_SIZE, verbose=False)[0]
@@ -305,10 +308,12 @@ def detect_objects(frame, model_name=None):
         if conf < min_conf_for(label):
             continue  # e.g. a chair at 0.18: only door / stairs are kept that low
         x1, y1, x2, y2 = (int(v) for v in box.xyxy[0].tolist())
+        xywh = [x1, y1, x2 - x1, y2 - y1]  # top-left corner + width/height, as in the schema
         objects.append({
             "label": label,
             "conf": conf,
-            "box": [x1, y1, x2 - x1, y2 - y1],  # top-left corner + width/height, as in the schema
+            "box": xywh,
+            "position": horizontal_position(xywh, frame_width),
         })
     objects.sort(key=lambda o: o["conf"], reverse=True)
     return drop_duplicates(objects)
@@ -356,7 +361,8 @@ def build_caption(objects):
 
 def horizontal_position(box, frame_width=config.FRAME_MAX_WIDTH):
     """Where a box [x, y, w, h] sits in the picture: "left", "center" or "right" (thirds).
-    Stored frames are FRAME_MAX_WIDTH wide (the 1280 px stream is resized to 960)."""
+    detect_objects passes the real frame width; the default (FRAME_MAX_WIDTH) is only a guess
+    for objects saved before "position" was stored."""
     center_x = box[0] + box[2] / 2
     if center_x < frame_width / 3:
         return "left"
@@ -369,7 +375,7 @@ def build_caption_with_positions(objects):
     positions = {}  # label → its positions in order of first appearance (no repeats)
     for o in objects:
         label_positions = positions.setdefault(o["label"], [])
-        position = horizontal_position(o["box"])
+        position = o.get("position") or horizontal_position(o["box"])  # older rows: no "position"
         if position not in label_positions:
             label_positions.append(position)
     counts = Counter(o["label"] for o in objects)

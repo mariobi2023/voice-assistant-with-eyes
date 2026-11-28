@@ -27,7 +27,7 @@ class AppLanguage {
   final String didNotHear; // spoken when no question was heard
   final String noServerIp; // no IP in Settings (and mock mode is off)
   final String serverUnreachable; // nothing answers at that IP (wrong IP, other Wi-Fi, server off)
-  final String serverTimeout; // the server did not answer within 15 s
+  final String serverTimeout; // the server did not answer within 28 s
   final String serverError; // the server answered, but with an error
   final String notSure; // the "I'm not sure" answer
   final String volumeHint; // spoken once, the first time the app opens
