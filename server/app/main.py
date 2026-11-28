@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app import alerts, assistant, benchmark_api, config, db, vision
+from app import alerts, assistant, config, db, vision
 from app.ingest import setup_logging, start_pipeline
 from app.languages import normalize_language
 
@@ -40,9 +40,6 @@ app = FastAPI(title="Voice Assistant With Eyes", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
                    allow_methods=["*"], allow_headers=["*"])
 
-# /benchmark/* endpoints (tests: compare models, enhancement, retrieval). See benchmark_api.py.
-app.include_router(benchmark_api.router)
-
 
 # ---------- Request / response shapes (same field names as the phone app) ----------
 
@@ -61,7 +58,7 @@ class AlertOut(BaseModel):
     id: int              # increasing, also across restarts: the phone sends the last id it spoke as ?after_id=
     type: str            # "stairs" or "door"
     text: str            # what the phone says, e.g. "Stairs ahead." (in the user's language)
-    conf: float          # YOLO-World confidence
+    conf: float          # YOLOE confidence
     frame_id: int        # the frame where it was seen
     created_at: datetime  # when the camera saw it
 

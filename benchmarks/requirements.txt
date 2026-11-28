@@ -1,0 +1,6 @@
+# Benchmarks (tests only). They import the server's code, so install the server first:
+#   cd server && pip install -r requirements.txt          (inside server/.venv)
+# then these extra packages:
+#   pip install -r ../benchmarks/requirements.txt
+python-multipart==0.0.20         # lets FastAPI receive uploaded images (benchmark endpoints)
+openpyxl==3.1.5                  # writes the benchmark results as an Excel file (.xlsx)
