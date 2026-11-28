@@ -52,6 +52,11 @@ class _StreamScreenState extends State<StreamScreen> {
   bool _announceStart = false; // speak "Streaming started" / failed once per start
   WarningStatus _warningStatus = WarningStatus.off;
   String _lastWarning = '';
+  bool _showPreview = true; // "Show camera preview" in Settings
+
+  // Share of the screen height used by the camera preview. Fixed, so it never
+  // shrinks when the answer text is long (the answer scrolls instead).
+  static const double _previewShare = 0.42;
 
   @override
   void initState() {
@@ -120,6 +125,7 @@ class _StreamScreenState extends State<StreamScreen> {
     setState(() {
       _serverIp = settings.serverIp;
       _language = settings.language;
+      _showPreview = settings.showPreview;
     });
     _warnings.start(settings);
     return settings;
@@ -220,89 +226,138 @@ class _StreamScreenState extends State<StreamScreen> {
           ),
         ],
       ),
-      // TalkBack OFF: a tap anywhere on the body = Ask. The Start/Stop and Ask buttons are
-      // deeper in the tree, so they win their own taps. The Settings icon is in the app bar,
-      // outside this area. TalkBack ON: no tap-anywhere (TalkBack uses taps to read things).
-      body: GestureDetector(
-        behavior: HitTestBehavior.opaque, // empty space reacts too
-        excludeFromSemantics: true, // invisible to TalkBack
-        onTap: talkBackOn ? null : _askHandsFree,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // liveRegion: TalkBack announces the status every time it changes.
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  _statusText,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 34, fontWeight: FontWeight.bold, color: _statusColor),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                talkBackOn ? 'Volume up = Ask' : 'Volume up or tap anywhere = Ask',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 20, color: kAccent),
-              ),
-              Text(
-                _serverIp.isEmpty ? 'No server IP set' : 'Server: $_serverIp',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 20, color: Colors.white70),
-              ),
-              Text(
-                _warningsText,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 20, color: Colors.white70),
-              ),
-              // Last warning on screen for a sighted helper. Not a liveRegion:
-              // TalkBack would read it too, on top of our own voice.
-              if (_lastWarning.isNotEmpty)
-                Text(
-                  _lastWarning,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: kWarn),
-                ),
-              const SizedBox(height: 16),
+      // SafeArea: keeps the Ask button above Android's navigation bar.
+      body: SafeArea(
+        // TalkBack OFF: a tap anywhere on the body = Ask. The Start/Stop and Ask buttons are
+        // deeper in the tree, so they win their own taps. The Settings icon is in the app bar,
+        // outside this area. TalkBack ON: no tap-anywhere (TalkBack uses taps to read things).
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque, // empty space reacts too
+          excludeFromSemantics: true, // invisible to TalkBack
+          onTap: talkBackOn ? null : _askHandsFree,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            // LayoutBuilder gives the real height available, to size the preview from it.
+            child: LayoutBuilder(
+              builder: (context, constraints) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ..._buildStatus(),
+                  const SizedBox(height: 12),
 
-              // Camera preview (useful for a sighted helper during the demo).
-              Expanded(
-                child: ExcludeSemantics(
-                  child: Container(
-                    decoration: BoxDecoration(border: Border.all(color: Colors.white, width: 2)),
-                    child: RTCVideoView(_preview, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
+                  // Camera preview: fixed height, portrait 3:4 (only if ON in Settings).
+                  if (_showPreview) ...[
+                    SizedBox(
+                      height: constraints.maxHeight * _previewShare,
+                      child: _buildPreview(),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
 
-              // One big button: Start when idle, Stop when streaming.
-              SizedBox(
-                height: 110,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: streaming ? kWarn : kAccent,
-                    foregroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  ),
-                  // Disabled while connecting, so the user can't press twice.
-                  onPressed: _status == StreamStatus.connecting ? null : (streaming ? _stop : _start),
-                  child: Text(
-                    streaming ? 'Stop streaming' : 'Start streaming',
-                    style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
+                  _buildStartStopButton(streaming),
+                  const SizedBox(height: 12),
 
-              // Voice: big Ask button + last question/answer.
-              AskPanel(key: _askKey, voice: _voice),
-            ],
+                  // Takes all the space left: answer (scrolls if long) + Ask button at the bottom.
+                  Expanded(
+                    child: AskPanel(key: _askKey, voice: _voice, info: _buildInfo(talkBackOn)),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
     );
   }
+
+  // Big status line ("Live", "Error: …") and the last warning, always visible.
+  List<Widget> _buildStatus() => [
+        // liveRegion: TalkBack announces the status every time it changes.
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            _statusText,
+            textAlign: TextAlign.center,
+            maxLines: 2, // a long error never pushes the rest down (TalkBack still reads it all)
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: _statusColor),
+          ),
+        ),
+        // Last warning on screen for a sighted helper. Not a liveRegion:
+        // TalkBack would read it too, on top of our own voice.
+        if (_lastWarning.isNotEmpty)
+          Text(
+            _lastWarning,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: kWarn),
+          ),
+      ];
+
+  // Portrait camera picture with rounded corners and a thin border.
+  // AspectRatio 3:4 + "cover": the image fills the box without being stretched.
+  Widget _buildPreview() {
+    const radius = BorderRadius.all(Radius.circular(16));
+    return ExcludeSemantics(
+      child: Center(
+        child: AspectRatio(
+          aspectRatio: 3 / 4,
+          child: Container(
+            // foregroundDecoration: the border is drawn ON TOP of the video.
+            foregroundDecoration: BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(color: Colors.white54, width: 1.5),
+            ),
+            child: ClipRRect(
+              borderRadius: radius,
+              child: ColoredBox(
+                color: Colors.black, // shown before the camera starts
+                child: RTCVideoView(_preview, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Smaller info lines, shown under the answer (they scroll with it).
+  Widget _buildInfo(bool talkBackOn) {
+    const infoStyle = TextStyle(fontSize: 18, color: Colors.white70);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          talkBackOn ? 'Volume up = Ask' : 'Volume up or tap anywhere = Ask',
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 20, color: kAccent),
+        ),
+        Text(
+          _serverIp.isEmpty ? 'No server IP set' : 'Server: $_serverIp',
+          textAlign: TextAlign.center,
+          style: infoStyle,
+        ),
+        Text(_warningsText, textAlign: TextAlign.center, style: infoStyle),
+      ],
+    );
+  }
+
+  // One big button: Start when idle, Stop when streaming.
+  Widget _buildStartStopButton(bool streaming) => SizedBox(
+        height: 80, // large target (at least 72 px)
+        child: ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: streaming ? kWarn : kAccent,
+            foregroundColor: Colors.black,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          ),
+          // Disabled while connecting, so the user can't press twice.
+          onPressed: _status == StreamStatus.connecting ? null : (streaming ? _stop : _start),
+          child: Text(
+            streaming ? 'Stop streaming' : 'Start streaming',
+            style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
+          ),
+        ),
+      );
 }

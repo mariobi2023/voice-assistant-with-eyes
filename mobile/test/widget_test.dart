@@ -18,8 +18,15 @@ void usePhoneScreen(WidgetTester tester) {
   addTearDown(tester.view.reset); // back to normal after the test
 }
 
+// The Settings list is longer than the screen: scroll it until [target] is visible.
+// (The TextField has its own small Scrollable, so we pick the ListView's one.)
+Future<void> scrollSettingsTo(WidgetTester tester, Finder target, {required bool down}) {
+  final list = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
+  return tester.scrollUntilVisible(target, down ? 200 : -200, scrollable: list);
+}
+
 void main() {
-  testWidgets('Settings screen saves IP, language and mock mode', (tester) async {
+  testWidgets('Settings screen saves IP, language, mock mode and preview', (tester) async {
     SharedPreferences.setMockInitialValues({}); // fake phone storage
     usePhoneScreen(tester);
 
@@ -27,6 +34,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '192.168.1.20');
     await tester.tap(find.text('Français'));
+    await scrollSettingsTo(tester, find.text('Save'), down: true); // below the edge: scroll to it
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
@@ -34,6 +42,7 @@ void main() {
     expect(saved.serverIp, '192.168.1.20');
     expect(saved.language.code, 'fr');
     expect(saved.mock, false); // mock is off by default: real backend
+    expect(saved.showPreview, true); // camera preview is on by default
   });
 
   testWidgets('Settings screen rejects a full URL', (tester) async {
@@ -43,9 +52,11 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'http://192.168.1.20');
+    await scrollSettingsTo(tester, find.text('Save'), down: true); // below the edge: scroll to it
     await tester.tap(find.text('Save'));
     await tester.pump();
 
+    await scrollSettingsTo(tester, find.byType(TextField), down: false); // back up to the IP field
     expect(find.textContaining('Type only the IP'), findsOneWidget);
     expect((await SettingsStore.load()).serverIp, '');
   });

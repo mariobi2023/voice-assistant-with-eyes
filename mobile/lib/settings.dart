@@ -2,6 +2,7 @@
 //   - server IP   (laptop running MediaMTX on port 8889 AND the backend on port 8000)
 //   - language    (English / French / Arabic) for listening and speaking
 //   - mock mode   (fake answers + a fake warning every 30 s, no backend needed)
+//   - camera preview on screen (ON by default; blind users can turn it off to save battery)
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,10 +10,16 @@ import 'languages.dart';
 
 // All settings together.
 class AppSettings {
-  const AppSettings({required this.serverIp, required this.language, required this.mock});
+  const AppSettings({
+    required this.serverIp,
+    required this.language,
+    required this.mock,
+    this.showPreview = true,
+  });
   final String serverIp;
   final AppLanguage language;
   final bool mock;
+  final bool showPreview; // show the camera picture on the main screen
 }
 
 // Reads and writes the settings.
@@ -20,6 +27,7 @@ class SettingsStore {
   static const _ipKey = 'server_ip';
   static const _languageKey = 'language';
   static const _mockKey = 'mock_mode';
+  static const _previewKey = 'show_preview';
   static const _hintKey = 'volume_hint_spoken';
 
   static Future<AppSettings> load() async {
@@ -28,6 +36,7 @@ class SettingsStore {
       serverIp: prefs.getString(_ipKey) ?? '',
       language: languageFromCode(prefs.getString(_languageKey) ?? 'en'),
       mock: prefs.getBool(_mockKey) ?? false, // OFF by default: use the real backend
+      showPreview: prefs.getBool(_previewKey) ?? true, // ON by default
     );
   }
 
@@ -45,6 +54,7 @@ class SettingsStore {
     await prefs.setString(_ipKey, settings.serverIp.trim());
     await prefs.setString(_languageKey, settings.language.code);
     await prefs.setBool(_mockKey, settings.mock);
+    await prefs.setBool(_previewKey, settings.showPreview);
   }
 }
 
@@ -59,6 +69,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _ipController = TextEditingController();
   AppLanguage _language = english;
   bool _mock = false;
+  bool _showPreview = true;
   String? _error;
 
   @override
@@ -71,6 +82,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _ipController.text = s.serverIp;
         _language = s.language;
         _mock = s.mock;
+        _showPreview = s.showPreview;
       });
     });
   }
@@ -89,7 +101,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() => _error = 'Type only the IP, for example 192.168.1.20');
       return;
     }
-    await SettingsStore.save(AppSettings(serverIp: ip, language: _language, mock: _mock));
+    await SettingsStore.save(AppSettings(
+      serverIp: ip,
+      language: _language,
+      mock: _mock,
+      showPreview: _showPreview,
+    ));
     if (mounted) Navigator.pop(context); // back to the main screen
   }
 
@@ -147,6 +164,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: const Text('Mock answers', style: big),
             subtitle: const Text(
               'Fake answers and a warning every 30 s, no backend needed',
+              style: TextStyle(fontSize: 18, color: Colors.white70),
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // ----- Camera preview -----
+          SwitchListTile(
+            value: _showPreview,
+            onChanged: (value) => setState(() => _showPreview = value),
+            title: const Text('Show camera preview', style: big),
+            subtitle: const Text(
+              'For a sighted helper. Turn off to save battery (streaming still works)',
               style: TextStyle(fontSize: 18, color: Colors.white70),
             ),
           ),
