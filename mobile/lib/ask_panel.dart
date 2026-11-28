@@ -15,9 +15,11 @@ import 'voice_service.dart';
 enum AskState { idle, waiting, listening, thinking, speaking }
 
 class AskPanel extends StatefulWidget {
-  const AskPanel({super.key, required this.voice});
+  const AskPanel({super.key, required this.voice, this.info});
 
   final VoiceService voice;
+  // Small status lines from the main screen, shown under the answer in the scroll area.
+  final Widget? info;
 
   @override
   State<AskPanel> createState() => AskPanelState();
@@ -126,21 +128,35 @@ class AskPanelState extends State<AskPanel> {
     const textStyle = TextStyle(fontSize: 22, color: Colors.white);
     const labelStyle = TextStyle(fontSize: 16, color: Colors.white70);
 
+    // Layout: [scrollable question/answer + info] on top, big Ask button below.
+    // The parent puts this panel in an Expanded, so a long answer scrolls inside
+    // its own area instead of pushing the buttons or the camera preview off screen.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
       children: [
-        // Last question and answer (also useful for a sighted helper).
-        // Labels are on their own line so they don't get mixed into Arabic text.
-        if (_question.isNotEmpty) ...[
-          const Text('You asked', style: labelStyle),
-          Text(_question, style: textStyle, textDirection: direction),
-        ],
-        if (_answer.isNotEmpty) ...[
-          const Text('Answer', style: labelStyle),
-          Text(_answer,
-              style: textStyle.copyWith(fontWeight: FontWeight.bold), textDirection: direction),
-        ],
+        Expanded(
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Last question and answer (also useful for a sighted helper).
+                // Labels are on their own line so they don't get mixed into Arabic text.
+                if (_question.isNotEmpty) ...[
+                  const Text('You asked', style: labelStyle),
+                  Text(_question, style: textStyle, textDirection: direction),
+                  const SizedBox(height: 8),
+                ],
+                if (_answer.isNotEmpty) ...[
+                  const Text('Answer', style: labelStyle),
+                  Text(_answer,
+                      style: textStyle.copyWith(fontWeight: FontWeight.bold), textDirection: direction),
+                  const SizedBox(height: 8),
+                ],
+                if (widget.info != null) widget.info!,
+              ],
+            ),
+          ),
+        ),
         const SizedBox(height: 12),
 
         // The big Ask button. TalkBack reads the label and the hint.
@@ -149,7 +165,7 @@ class AskPanelState extends State<AskPanel> {
           liveRegion: true, // TalkBack announces "Listening", "Thinking"...
           hint: 'Ask a question about what the camera sees',
           child: SizedBox(
-            height: 140,
+            height: 100, // large target (at least 72 px)
             child: ElevatedButton(
               style: ElevatedButton.styleFrom(
                 backgroundColor: _state == AskState.idle ? Colors.white : kAccent,
