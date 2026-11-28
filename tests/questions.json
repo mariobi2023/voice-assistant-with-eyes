@@ -22,6 +22,13 @@
     {"id": "ar-now", "scene": "chair_table", "language": "ar", "category": "now",
      "question": "ماذا يوجد أمامي الآن؟", "expect_any": ["كرسي", "كراسي", "طاولة", "طاولات"]},
 
+    {"id": "en-move", "scene": "chair_table", "language": "en", "category": "move",
+     "question": "Can I go forward?", "expect_any": ["careful", "chair", "table"]},
+    {"id": "fr-move", "scene": "chair_table", "language": "fr", "category": "move",
+     "question": "Est-ce que je peux avancer ?", "expect_any": ["attention", "chaise", "table"]},
+    {"id": "ar-move", "scene": "chair_table", "language": "ar", "category": "move",
+     "question": "هل يمكنني أن أتقدم؟", "expect_any": ["انتبه", "كرسي", "طاولة"]},
+
     {"id": "en-door", "scene": "door_label", "language": "en", "category": "memory",
      "question": "What was written on the door I just passed?", "expect_any": ["204"]},
     {"id": "fr-door", "scene": "door_label", "language": "fr", "category": "memory",

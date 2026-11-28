@@ -49,10 +49,10 @@ free-tier rate limit) and reports min / avg / median / max of:
 - **network + overhead** = total − server,
 - total per category (sign / now / memory / not_sure / safety).
 
-It also counts failed requests, answers slower than 15 s (the phone gives up then) and
+It also counts failed requests, answers slower than 28 s (the phone gives up then) and
 answers saying "safe".
 
-**Pass:** average total < 5 s, max < 12 s (server deadline), 0 answers over 15 s, 0 failures.
+**Pass:** average total < 5 s, max < 25 s (server deadline), 0 answers over 28 s, 0 failures.
 
 Run it at least twice: once with the server on the same laptop (no Wi-Fi), once over Wi-Fi.
 

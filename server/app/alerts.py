@@ -1,6 +1,6 @@
 """Unprompted warnings ("Stairs ahead.", "Door ahead.") without the user asking.
 
-When YOLO-World finds stairs or a door with good confidence (ALERT_MIN_CONF) in a NEW frame,
+When YOLOE finds stairs or a door with good confidence (ALERT_MIN_CONF) in a NEW frame,
 an alert is created. The phone receives it in one of two ways and speaks it:
 - GET /events (preferred): one open connection, the server pushes each alert (Server-Sent Events).
 - GET /alerts (fallback): the phone asks every second or so for the new ones.
@@ -44,11 +44,17 @@ def check_objects(frame_id, objects, captured_at):
     created = []
     for alert_type, label in config.ALERT_LABELS.items():
         best = _best_confidence(objects, label)
-        if best >= config.ALERT_MIN_CONF:
+        if best >= alert_min_conf(label):
             alert = _create_if_not_recent(alert_type, best, frame_id, captured_at)
             if alert:
                 created.append(alert)
     return created
+
+
+def alert_min_conf(label):
+    """Confidence needed for this alert class (ALERT_CLASS_MIN_CONF, else ALERT_MIN_CONF).
+    Also used by the objects benchmark, so it judges alerts with the same numbers."""
+    return config.ALERT_CLASS_MIN_CONF.get(label, config.ALERT_MIN_CONF)
 
 
 def _best_confidence(objects, label):

@@ -59,18 +59,31 @@ def insert_frame(info):
     return row[0]
 
 
-def update_frame_vision(frame_id, analysis, embedding):
-    """Fill in OCR text, objects, caption and embedding of a frame (after vision ran).
-    Returns False if the frame no longer exists (already deleted by retention)."""
+def update_frame_objects(frame_id, objects, caption):
+    """Fast vision lane: save the YOLO objects + caption of a frame.
+    Returns the row's (ocr_text, caption) after the update, so the caller can build the
+    embedding text, or None if the frame no longer exists (already deleted by retention)."""
     with get_pool().connection() as conn:
-        cur = conn.execute(
-            """UPDATE frames
-               SET ocr_text = %s, ocr_conf = %s, objects = %s, caption = %s, embedding = %s
-               WHERE id = %s""",
-            (analysis["ocr_text"], analysis["ocr_conf"], Jsonb(analysis["objects"]),
-             analysis["caption"], embedding, frame_id),
-        )
-        return cur.rowcount == 1
+        return conn.execute(
+            "UPDATE frames SET objects = %s, caption = %s WHERE id = %s RETURNING ocr_text, caption",
+            (Jsonb(objects), caption, frame_id),
+        ).fetchone()
+
+
+def update_frame_ocr(frame_id, ocr_text, ocr_conf):
+    """Slow vision lane: save the OCR text of a frame.
+    Returns (ocr_text, caption) after the update, or None if the frame no longer exists."""
+    with get_pool().connection() as conn:
+        return conn.execute(
+            "UPDATE frames SET ocr_text = %s, ocr_conf = %s WHERE id = %s RETURNING ocr_text, caption",
+            (ocr_text, ocr_conf, frame_id),
+        ).fetchone()
+
+
+def update_frame_embedding(frame_id, embedding):
+    """Save the embedding of "objects + text" (recomputed each time one of the two lanes adds data)."""
+    with get_pool().connection() as conn:
+        conn.execute("UPDATE frames SET embedding = %s WHERE id = %s", (embedding, frame_id))
 
 
 def count_frames():
@@ -117,29 +130,32 @@ def search_similar(query_vec, seconds, limit):
     )
 
 
-def search_ocr_keywords(words, seconds, limit):
-    """Frames from the last `seconds` whose OCR text contains one of `words` (any case). Newest first."""
-    patterns = [f"%{w}%" for w in words]
+def search_text_hybrid(words, query_vec, seconds, limit, text_weight, sign_labels=()):
+    """Frames from the last `seconds` that contain text OR where YOLO saw one of `sign_labels`
+    (a pictogram exit sign, or a sign too far to read, has no OCR text but still answers
+    "where was the exit sign?"), ranked by a HYBRID score:
+         text_score = best pg_trgm strict_word_similarity(keyword, ocr_text)  (tolerates OCR typos)
+         similarity = cosine similarity of the embeddings                     (meaning)
+         score      = text_weight * text_score + (1 - text_weight) * similarity
+    "strict" compares whole words only, so a short keyword ("open") does not match part of
+    another word ("OPERA"). `words` may be empty (then only the meaning counts).
+    No trigram index: the time window (captured_at index) already leaves only a few hundred rows.
+    Each row also has "text_score" and "similarity", so the caller can judge the match."""
     return _fetch_dicts(
-        f"""SELECT {_FRAME_COLUMNS}
-            FROM frames
-            WHERE captured_at > now() - %s * interval '1 second' AND ocr_text ILIKE ANY(%s)
-            ORDER BY captured_at DESC
-            LIMIT %s""",
-        (seconds, patterns, limit),
-    )
-
-
-def search_frames_with_text(query_vec, seconds, limit):
-    """Frames from the last `seconds` that contain ANY text, most similar to the question first
-    (frames not embedded yet come last, newest first)."""
-    return _fetch_dicts(
-        f"""SELECT {_FRAME_COLUMNS}, 1 - (embedding <=> %s) AS similarity
-            FROM frames
-            WHERE captured_at > now() - %s * interval '1 second' AND ocr_text <> ''
-            ORDER BY embedding <=> %s NULLS LAST, captured_at DESC
-            LIMIT %s""",
-        (query_vec, seconds, query_vec, limit),
+        f"""SELECT {_FRAME_COLUMNS}, t.text_score, v.similarity,
+                   %(w)s * t.text_score + (1 - %(w)s) * v.similarity AS score
+            FROM frames,
+                 LATERAL (SELECT COALESCE(max(strict_word_similarity(k, ocr_text)), 0) AS text_score
+                          FROM unnest(%(words)s::text[]) AS k) t,
+                 LATERAL (SELECT COALESCE(1 - (embedding <=> %(q)s), 0) AS similarity) v
+            WHERE captured_at > now() - %(seconds)s * interval '1 second'
+              AND (ocr_text <> ''
+                   OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(objects, '[]'::jsonb)) o
+                              WHERE o->>'label' = ANY(%(labels)s::text[])))
+            ORDER BY score DESC, captured_at DESC
+            LIMIT %(limit)s""",
+        {"w": text_weight, "words": list(words), "q": query_vec, "seconds": seconds, "limit": limit,
+         "labels": list(sign_labels)},
     )
 
 

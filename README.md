@@ -36,7 +36,8 @@ what the camera saw a moment ago.
                                         + server/frames/*.jpg (faces blurred,
                                           deleted after 30 min)
                                                       │
-                                        Answer model: Gemini API → fallback Ollama (local)
+                                        Answer model: Gemini API → fallback: other
+                                        Gemini model with a second key
 ```
 
 Warnings ("Stairs ahead.") reach the phone over `GET /events` (Server-Sent Events, one open
@@ -54,10 +55,10 @@ Full details (pipeline, database schema, answer flow, API): [docs/ARCHITECTURE.m
 | Backend (`server/`) | Python 3.12, FastAPI, Uvicorn, OpenCV, `imagehash` |
 | Privacy | OpenCV YuNet face **detection** + blur (no recognition) |
 | OCR | EasyOCR (English/French and Arabic readers) |
-| Objects | Ultralytics YOLO-World (`yolov8s-worldv2`) with our own classes ("door", "stairs", "exit sign"…) |
+| Objects | Ultralytics YOLOE-11s-seg (`yoloe-11s-seg`) with our own classes ("door", "stairs", "exit sign"…) |
 | Embeddings | sentence-transformers `paraphrase-multilingual-MiniLM-L12-v2` (384 dims) |
 | Database | PostgreSQL + pgvector (HNSW index, cosine similarity) |
-| Answer model | Gemini `gemini-3.5-flash-lite`, fallback Ollama `qwen2.5vl:3b` |
+| Answer model | Gemini `gemini-3.5-flash-lite`, fallback: same model with a second API key |
 | Dashboard (`dashboard/`) | React 18 + Vite 5 |
 | Languages | English, French, Arabic |
 
@@ -99,7 +100,7 @@ pip install -r requirements.txt
 # One-time database setup (choose a password):
 & "C:\Program Files\PostgreSQL\18\bin\psql.exe" -U postgres -v db_password=YOUR_PASSWORD -f setup_database.sql
 
-# Settings: put the same password and your Gemini key in .env
+# Settings: put the same password, your Gemini key and a second (fallback) key in .env
 copy .env.example .env
 notepad .env
 
@@ -107,8 +108,7 @@ notepad .env
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-Check it at http://localhost:8000/docs. Optional offline fallback:
-install [Ollama](https://ollama.com) and run `ollama pull qwen2.5vl:3b`.
+Check it at http://localhost:8000/docs.
 
 ### 3. Dashboard (`dashboard/`)
 

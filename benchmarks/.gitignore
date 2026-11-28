@@ -1,0 +1,7 @@
+# Test pictures (may show people: keep them out of Git)
+images/
+
+# Excel lock files while a result is open
+~$*.xlsx
+
+__pycache__/
