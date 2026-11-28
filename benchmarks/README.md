@@ -9,7 +9,7 @@ Current live choices (in `server/app/config.py`), which the benchmarks compare a
 
 | | Live model | Compared with |
 |---|---|---|
-| Answer model | `gemini-3.5-flash-lite` (fallback `gemini-3.1-flash-lite`) | `gemini-3.5-flash` |
+| Answer model | `gemini-3.5-flash-lite` (fallback: same model, second API key) | `gemini-3.5-flash` |
 | Object detector | `yoloe-11s-seg.pt` (YOLOE-11s, segmentation; boxes only) | YOLO-World v2 s / m |
 
 ## Setup (once)

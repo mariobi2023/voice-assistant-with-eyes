@@ -59,9 +59,9 @@ details go in what the speaker says.
 | App | Flutter, WebRTC (WHIP), phone speech-to-text and text-to-speech |
 | Streaming | MediaMTX |
 | Backend | Python, FastAPI, OpenCV |
-| Vision | EasyOCR, YOLO-World, YuNet face blur |
+| Vision | EasyOCR, YOLOE-11s-seg, YuNet face blur |
 | Database | PostgreSQL + pgvector, multilingual embeddings |
-| AI answer | Gemini flash-lite |
+| AI answer | Gemini 3.5 flash-lite, fallback: same model with a second key |
 | Dashboard | React + Vite |
 
 Why: free tools, run on a normal laptop CPU, multilingual.
@@ -86,7 +86,7 @@ Why: free tools, run on a normal laptop CPU, multilingual.
 
 - Keep only useful frames: **sharp** (Laplacian variance) and **new** (perceptual hash).
 - Blur faces **before** saving (detection only, no identity).
-- OCR (EasyOCR, EN/FR + AR) and objects (YOLO-World with our own words: door, stairs,
+- OCR (EasyOCR, EN/FR + AR) and objects (YOLOE-11s-seg with our own words: door, stairs,
   exit sign…). Normal YOLO has no "door".
 - Each frame = image + text + objects + time + 384-number embedding, in PostgreSQL + pgvector.
 - Search by **time and meaning**: an Arabic question finds an English sign.
@@ -101,7 +101,8 @@ Why: free tools, run on a normal laptop CPU, multilingual.
   **past** (meaning search in the last 3 minutes).
 - Weak evidence → "I'm not sure" without calling the model.
 - Gemini gets the 2 best frames + OCR + objects; answer in max 2 sentences, in the user's
-  language. If Gemini fails, the assistant says "I'm not sure".
+  language. If it fails, another Gemini model with a second key answers; if both fail,
+  the assistant says "I'm not sure".
 - Whole answer in under 12 s (the phone waits 15 s).
 
 **Speaker:** Mario
@@ -165,7 +166,7 @@ To fill in after the test sessions:
 
 - Network is the real bottleneck: smaller images and resending lost requests mattered more than
   a bigger model.
-- Normal object detectors miss what blind users need most (doors, stairs) → YOLO-World.
+- Normal object detectors miss what blind users need most (doors, stairs) → open-vocabulary YOLOE-11s-seg (chosen over YOLO-World after our detector benchmark).
 - Safety rules must be enforced **in code**, not trusted to the prompt.
 - Background threads keep the stream and the questions responsive while OCR is slow.
 - Mock modes let the app and dashboard be built before the backend existed.
@@ -181,7 +182,7 @@ To fill in after the test sessions:
 |---|---|
 | Flutter app: streaming, voice, settings | Ingest: frame selection, freeze/codec handling |
 | MediaMTX setup | Face blurring (privacy) |
-| Dashboard | OCR, YOLO-World, embeddings |
+| Dashboard | OCR, YOLOE, embeddings |
 | Proactive warnings (app) | PostgreSQL + pgvector, retention |
 | Integration with the backend, tests | AI assistant and API (`/ask`, dashboard endpoints) |
 | Documentation | Gemini tuning |

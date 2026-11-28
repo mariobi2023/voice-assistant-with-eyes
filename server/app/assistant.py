@@ -18,7 +18,7 @@ import cv2
 import httpx
 import numpy as np
 
-from app import config, db, embeddings, vision
+from app import config, db, embeddings, storage, vision
 from app.ingest import capture_live_frame, resize_to_max_width
 from app.languages import (LANGUAGE_NAMES, MOVE_PHRASES, NOT_SURE, ROUTE_EXAMPLES, ROUTE_KEYWORDS,
                            SAFE_PATTERNS, STOPWORDS, normalize_language, not_sure)
@@ -164,7 +164,7 @@ def detect_objects_now(frame):
     """Run YOLO on the "now" frame right away (~0.15 s), before the model call, so the model
     gets the objects as evidence (the vision lanes may not have reached this frame yet).
     Fills frame["objects"] / frame["caption"]. Returns the objects ([] if none or on error)."""
-    image = cv2.imread(str(config.SERVER_DIR / frame["image_path"]))
+    image = storage.load_image(frame["image_path"])
     if image is None:
         return []
     try:
@@ -285,7 +285,7 @@ def encode_jpeg(image, max_width):
 
 def load_jpeg(image_path, max_width):
     """Read a stored frame as JPEG bytes, made at most `max_width` pixels wide."""
-    return encode_jpeg(cv2.imread(str(config.SERVER_DIR / image_path)), max_width)
+    return encode_jpeg(storage.load_image(image_path), max_width)
 
 
 def next_key_index():

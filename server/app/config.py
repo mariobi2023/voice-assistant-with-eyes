@@ -40,8 +40,19 @@ SLIGHTLY_BLURRY_MAX = 100.0
 UNSHARP_SIGMA = 2.0         # size of the blur subtracted by the unsharp mask (pixels)
 UNSHARP_AMOUNT = 0.6        # sharpening strength; ~0.5-1.0 is "mild", more gives halos
 
-# ---------- Storage ----------
-FRAMES_DIR = SERVER_DIR / "frames"  # JPEG files of kept frames
+# ---------- Storage (storage.py) ----------
+# Where kept frame JPEGs go: "minio" (object storage server, see docs/ARCHITECTURE.md) or
+# "disk" (the frames/ folder below). Set it in .env.
+STORAGE = os.getenv("STORAGE", "minio").strip().lower()
+FRAMES_DIR = SERVER_DIR / "frames"  # JPEG files of kept frames when STORAGE=disk
+# MinIO's S3 API (host:port, no http://). 127.0.0.1, not "localhost": on Windows "localhost"
+# tries IPv6 first, which doubles the wait when MinIO is not running.
+MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "127.0.0.1:9000")
+MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "")  # secret: set it in .env
+MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "")  # secret: set it in .env
+MINIO_BUCKET = os.getenv("MINIO_BUCKET", "voice-assistant-frames")  # created at first use
+MINIO_SECURE = os.getenv("MINIO_SECURE", "false").lower() == "true"  # https? false for a local server
+MINIO_RETRY_SECONDS = 10    # after a failed upload, frames are dropped this long before trying MinIO again
 FRAME_MAX_WIDTH = 960       # resize wider frames before saving (smaller files, faster OCR later)
 JPEG_QUALITY = 85           # 0-100, JPEG compression quality
 
@@ -70,7 +81,7 @@ RETENTION_CHECK_SECONDS = 60  # how often the cleanup runs
 DEFAULT_LANGUAGE = "en"     # used until the first question tells us the user's language
 
 # ---------- AI model files ----------
-# YOLO-World, CLIP, EasyOCR, MiniLM and face-detector weights (downloaded, not in Git).
+# YOLOE, EasyOCR, MiniLM and face-detector weights (downloaded, not in Git).
 MODELS_DIR = SERVER_DIR / "models"
 EASYOCR_DIR = MODELS_DIR / "easyocr"
 
@@ -79,21 +90,70 @@ EASYOCR_DIR = MODELS_DIR / "easyocr"
 OCR_READERS = {"en": ["en", "fr"], "fr": ["en", "fr"], "ar": ["ar", "en"]}
 OCR_MIN_CONF = 0.3          # ignore text pieces EasyOCR is less sure about
 OCR_MAX_WIDTH = 640         # OCR runs on a copy this wide (frames are 960): faster; tiny text may be lost. Tune.
+# OCR engine for the Latin (en/fr) reader: "easyocr" or "rapidocr" (ONNX, usually faster on a CPU;
+# needs `pip install rapidocr_onnxruntime`). Arabic always uses EasyOCR (RapidOCR's default model
+# has no Arabic). Compare both on your images first:  python -m benchmarks.cli ocr
+OCR_LATIN_ENGINE = os.getenv("OCR_LATIN_ENGINE", "easyocr")
 
-# ---------- Object detection (YOLO-World, CPU) ----------
-YOLO_MODEL = "yolov8s-worldv2.pt"  # base model, downloaded into MODELS_DIR the first time
-YOLO_MIN_CONF = 0.25        # ignore weaker detections (YOLO-World scores are lower than normal YOLO)
+# Frames where YOLO sees one of these labels jump the OCR queue (they often carry text:
+# "what was written on the door I just passed?").
+OCR_PRIORITY_LABELS = ["sign", "exit sign", "stop sign", "door"]
+# Sign crops: for these labels OCR first reads only the boxes (far fewer pixels than the frame).
+# Not "door": a door's text is often next to it (plate, glass), and a door box is most of the frame.
+OCR_CROP_LABELS = ["sign", "exit sign", "stop sign"]
+OCR_CROP_MIN_CONF = 0.25    # ignore weaker boxes
+OCR_CROP_MIN_CHARS = 3      # crops read fewer letters than this (noise) → read the whole frame too
+OCR_CROP_PADDING = 0.15     # enlarge each box by 15% on every side (text often touches the edge)
+OCR_CROP_MIN_HEIGHT = 64    # smaller crops are scaled up to this height (tiny text reads better)
+OCR_CROP_MAX = 3            # read at most this many crops per frame (best boxes first)
+
+# Second language reader: an Arabic user should still hear a French-only sign, and vice versa.
+# - Sign crops: if the user's reader finds nothing in the crops, the other reader tries (cheap: small).
+# - Whole frames: every Nth OCR frame uses the OTHER reader (0 = never). Running both on every
+#   frame would halve the number of frames that get OCR at all.
+OCR_OTHER_READER_ON_EMPTY_CROPS = True
+OCR_OTHER_READER_EVERY = 3
+
+# ---------- Object detection (YOLOE-11s-seg, CPU) ----------
+# Open-vocabulary detector (successor of YOLO-World): our class words are folded into the model
+# once, so no text model runs per frame. It is a segmentation model; we only use its boxes.
+# Chosen after the object benchmark (benchmarks/) against YOLO-World v2 s / m.
+YOLO_MODEL = "yoloe-11s-seg.pt"  # base model in MODELS_DIR (downloaded the first time)
+YOLO_MIN_CONF = 0.25        # ignore weaker detections (open-vocabulary scores are lower than normal YOLO)
 YOLO_IMAGE_SIZE = 640       # input size; smaller = faster, less accurate
 # Our own vocabulary (normal COCO YOLO has no "door" or "stairs"). No face recognition: labels only.
 YOLO_CLASSES = [
-    "door", "stairs", "person", "chair", "table", "exit sign", "elevator", "car",
+    "door", "stairs", "person", "chair", "table", "exit sign", "car",
     "bicycle", "bus", "traffic light", "stop sign", "bench", "trash can", "window",
     "sign", "pole", "escalator", "toilet", "sink", "laptop", "bottle", "cup", "bag",
 ]
+# Extra words the detector also looks for, reported as ONE of our classes. Open-vocabulary
+# models match boxes to words: "door" alone often loses to "elevator" on glass / white / black
+# doors, and "stairs" alone misses many staircases. A box found as "glass door" or "doorknob"
+# is reported as "door" everywhere (answers, alerts, benchmarks). Changing this list rebuilds
+# the class file once (needs the YOLOE text encoder, see below). Key = a class in YOLO_CLASSES.
+YOLO_CLASS_ALIASES = {
+    "door": ["glass door", "white door", "black door", "wooden door", "metal door",
+             "doorway", "door handle", "doorknob",
+             # Glass / metal doors were often taken for elevators: an elevator is a door anyway.
+             "elevator", "elevator door"],
+    "stairs": ["staircase", "steps", "stairs going up", "stairs going down", "stair railing"],
+}
+# Lower confidence for some classes (the others use YOLO_MIN_CONF). Lower = finds more, but
+# also more false detections: check with the objects benchmark (python -m benchmarks.cli objects).
+YOLO_CLASS_MIN_CONF = {"door": 0.20, "stairs": 0.10}
+DUPLICATE_IOU = 0.5             # two boxes of the same class overlapping this much = one object
+# YOLOE turns our class words into vectors with MobileCLIP: needed ONCE to build the class file
+# (models/<base>-custom-<hash>.pt), again only if YOLO_CLASSES changes. Put it in server/.
+YOLOE_TEXT_ENCODER = "mobileclip_blt.ts"
+YOLOE_TEXT_ENCODER_URL = "https://github.com/ultralytics/assets/releases/download/v8.4.0/mobileclip_blt.ts"
 
 # ---------- Unprompted alerts: "Stairs ahead." / "Door ahead." (alerts.py) ----------
 ALERT_LABELS = {"stairs": "stairs", "door": "door"}  # alert type -> YOLO class (in YOLO_CLASSES)
 ALERT_MIN_CONF = 0.40       # "good confidence": higher than YOLO_MIN_CONF so weak guesses don't alert. Tune.
+# Per alert class (overrides ALERT_MIN_CONF). Kept above YOLO_CLASS_MIN_CONF so a weak guess is
+# still mentioned in answers but doesn't make the phone speak. Tune with the objects benchmark.
+ALERT_CLASS_MIN_CONF = {"stairs": 0.25, "door": 0.30}
 ALERT_COOLDOWN_SECONDS = 10  # the same alert type at most once every 10 s (no repeats)
 ALERT_MAX_AGE_SECONDS = 8   # older alerts are not given any more: "ahead" would no longer be true
 ALERT_HISTORY_MAX = 50      # alerts kept in memory for GET /alerts and GET /events
@@ -125,6 +185,26 @@ TOP_K_FRAMES = 3            # max frames sent to the answer model
 # scored 0.25-0.53, unrelated frames 0.04-0.05. Tune on real footage.
 MIN_SIMILARITY = 0.20
 
+# "Now": YOLO runs on the live frame BEFORE the model call (~0.15 s), so the model gets the
+# objects as evidence. Nothing detected → lower confidence, or "I'm not sure" if NOW_REQUIRE_OBJECTS.
+NOW_NO_OBJECTS_CONFIDENCE = 0.5
+NOW_REQUIRE_OBJECTS = False  # True = never describe a frame where YOLO found nothing
+
+# Hybrid text search (route "text"): pg_trgm trigram similarity tolerates OCR typos
+# ("PHARMACV" still matches "pharmacy"), combined with the embedding similarity:
+#   score = TEXT_WEIGHT * trigram + (1 - TEXT_WEIGHT) * vector
+# strict_word_similarity (whole words only). Measured 2026-11-28: real matches 0.56-1.00
+# (PHARMACV, صيدليه, SORTIË); false match "open" in "OPERA" 0.38 (plain word_similarity gave 0.60).
+TRGM_MIN_SIMILARITY = 0.55  # at least this = "a keyword of the question is on the sign"
+HYBRID_TEXT_WEIGHT = 0.6
+
+# Routing: the question's embedding is compared with example questions of each route
+# (languages.ROUTE_EXAMPLES). Keywords decide only when the embedding is not clear enough.
+# Measured 2026-11-28 on 29 EN/FR/AR questions: correct route ranked first in 28; scores of the
+# right route were 0.43-1.00. Keywords alone routed 4 of 13 unseen questions right.
+ROUTE_MIN_SIMILARITY = 0.40  # best example below this → keywords decide
+ROUTE_MIN_MARGIN = 0.05      # best route must beat the second by this much, else keywords decide
+
 # ---------- Assistant: answer model ----------
 # The phone gives up after 15 s, so the whole answer must be ready before that.
 ANSWER_DEADLINE_SECONDS = 12
@@ -144,7 +224,14 @@ GEMINI_THINKING_LEVEL = "minimal"  # least "thinking" = fastest answer (not supp
 GEMINI_REQUEST_TIMEOUT_SECONDS = 10  # one request; Google rejects deadlines under 10 s
 GEMINI_RESEND_AFTER_SECONDS = 5  # not sooner: on a slow upload a 2nd copy slows the 1st one down
 GEMINI_MAX_COPIES = 2       # each copy counts against the free-tier rate limit
-# Gemini may use the whole ANSWER_DEADLINE_SECONDS; no answer by then → "I'm not sure".
+GEMINI_BUDGET_SECONDS = 8   # main model gets at most this; then the fallback model gets the time left
+# Fallback when the main model fails (error, 429 rate limit, 503 overloaded, no answer in time):
+# the SAME model asked again with ANOTHER key (its own free-tier quota, from another Google
+# account), so a 429 on the main key doesn't cost the answer. Set the key in .env; without it
+# the fallback uses the main keys. A different model can be set with GEMINI_FALLBACK_MODEL.
+GEMINI_FALLBACK_API_KEY = os.getenv("GEMINI_FALLBACK_API_KEY", "").strip()
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite")
+FALLBACK_MIN_SECONDS = 2    # less time than this left → don't even try the fallback
 # The upload speed is the bottleneck. Measured with the same photo: 134 KB → 9.9 s,
 # 73 KB → 6-24 s, 43 KB (384 px) → 3.4-5.5 s, with the same correct answer. So images are
 # shrunk to 384 px and only the most relevant ones are sent (others go as text: OCR + objects).
@@ -153,13 +240,7 @@ MODEL_JPEG_QUALITY = 70     # JPEG quality of images sent to Gemini
 MAX_IMAGES_PER_QUESTION = 2
 ANSWER_MAX_TOKENS = 300
 
-# ---------- Benchmark endpoints (/benchmark/*, tests only: nothing is stored) ----------
-BENCHMARK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"]  # compared by default
-BENCHMARK_MAX_IMAGES = 10          # images per request (each one = several model calls)
-BENCHMARK_MAX_UPLOAD_MB = 10       # max size of ONE uploaded image
-BENCHMARK_GEMINI_TIMEOUT_SECONDS = 30  # no phone waiting here: give slow models time to answer
-BENCHMARK_CALL_DELAY_SECONDS = 0.0  # pause between model calls (raise it if the free tier says 429)
-BENCHMARK_OVERLOAD_RETRY_SECONDS = 3.0  # model "overloaded" (HTTP 503): wait this long, try once more
+# Benchmark settings (models compared, rate limits...) live in benchmarks/settings.py.
 
 # ---------- Web API ----------
 CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]  # the React dashboard (Vite)

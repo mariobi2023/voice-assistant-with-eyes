@@ -58,7 +58,7 @@ def run(args):
     language = normalize_language(args.language)
     gemini_models = split(args.models) or settings.GEMINI_MODELS
     if args.benchmark == "keys":
-        return core.run_keys(split(args.models) or [config.GEMINI_MODEL, config.GEMINI_FALLBACK_MODEL])
+        return core.run_keys(split(args.models) or list(dict.fromkeys([config.GEMINI_MODEL, config.GEMINI_FALLBACK_MODEL])))
     if args.benchmark in ("models", "full") and not args.question:
         sys.exit(f'"{args.benchmark}" needs --question "..."')
     images = load_folder(args.folder, blur=args.benchmark != "frames")

@@ -5,7 +5,7 @@ and keeps only frames that are:
   1. sharp enough  (Laplacian variance >= SHARPNESS_MIN), and
   2. a new scene   (pHash distance to the last kept frame >= HASH_MIN).
 Dark frames are brightened (before check 1) and slightly blurry ones sharpened (enhance.py).
-Kept frames are saved as JPEG in server/frames/ and as a row in the frames table.
+Kept frames are saved as JPEG (in MinIO or server/frames/, see storage.py) and as a row in the frames table.
 The VisionWorker then adds objects, caption, OCR text and embedding to the row in two lanes:
 a fast lane (YOLO, creates "Stairs ahead." / "Door ahead." alerts right away, see alerts.py)
 and a slow lane (OCR), so slow OCR never delays an alert.
@@ -19,6 +19,7 @@ import socket
 import sys
 import threading
 import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
 
 import cv2
@@ -26,7 +27,7 @@ import imagehash
 import numpy as np
 from PIL import Image
 
-from app import alerts, config, db, embeddings, enhance, privacy, retention, vision
+from app import alerts, config, db, embeddings, enhance, privacy, retention, storage, vision
 from app.migrate import apply_migrations
 
 log = logging.getLogger("ingest")
@@ -108,15 +109,6 @@ def compute_phash(frame):
     return imagehash.phash(Image.fromarray(rgb))
 
 
-def save_jpeg(frame, captured_at):
-    """Save the frame as frames/<timestamp>.jpg and return the path relative to server/."""
-    config.FRAMES_DIR.mkdir(parents=True, exist_ok=True)
-    filename = captured_at.strftime("%Y%m%d_%H%M%S_%f")[:-3] + ".jpg"  # e.g. 20261116_153012_123.jpg
-    full_path = config.FRAMES_DIR / filename
-    cv2.imwrite(str(full_path), frame, [cv2.IMWRITE_JPEG_QUALITY, config.JPEG_QUALITY])
-    return full_path.relative_to(config.SERVER_DIR).as_posix()  # "frames/2026...jpg"
-
-
 def check_and_enhance(frame):
     """Enhancement + sharpness check on one (resized) frame. Does not change `frame`.
     Returns a dict: frame (maybe enhanced), brightness (of the ORIGINAL frame), sharpness
@@ -150,7 +142,7 @@ def check_and_enhance(frame):
 # ---------- The ingest worker ----------
 
 class Ingestor:
-    """Background thread: stream → frame selection → JPEG on disk."""
+    """Background thread: stream → frame selection → JPEG in storage."""
 
     def __init__(self, on_frame_kept=None):
         # Called as on_frame_kept(frame, info) for every kept frame
@@ -292,8 +284,12 @@ class Ingestor:
             log.exception("Frame dropped: face blurring failed")
             return None
 
-        # Kept: save it and remember its hash for the next comparison.
-        image_path = save_jpeg(frame, captured_at)
+        # Kept: save it (MinIO or disk, see storage.py) and remember its hash for the next comparison.
+        try:
+            image_path = storage.save_frame(frame, captured_at)  # "frames/20261116_153012_123.jpg"
+        except Exception as error:  # one line, no traceback: this repeats while MinIO is down
+            log.warning("Frame dropped: could not save the image (is MinIO running?): %s", error)
+            return None
         self._last_hash = frame_hash
         info = {
             "captured_at": captured_at,
@@ -311,7 +307,7 @@ class Ingestor:
                 self.on_frame_kept(frame, info)
             except Exception:
                 # e.g. database down: log it, but keep reading the stream.
-                # (The JPEG stays on disk; retention's file sweep removes it later.)
+                # (The image stays in storage; retention's sweep removes it later.)
                 log.exception("Could not store kept frame %s", image_path)
         return info
 
@@ -319,34 +315,41 @@ class Ingestor:
 # ---------- The vision worker (OCR + YOLO + embedding) ----------
 
 class NewestSlot:
-    """A waiting place for ONE frame. Putting a new frame replaces an older one still waiting:
-    for alerts and for "what is in front of me", the freshest picture matters most."""
+    """A waiting place for ONE normal frame and ONE urgent frame. Putting a new frame replaces
+    an older one of the same kind still waiting: the freshest picture matters most.
+    take() gives the urgent frame first (used by the OCR lane for frames where YOLO saw a sign)."""
 
     def __init__(self):
-        self._item = None
+        self._items = {"urgent": None, "normal": None}
         self._changed = threading.Condition()
 
-    def put(self, item):
-        """Store `item`; return the older item it replaced (None if the slot was empty)."""
+    def put(self, item, urgent=False):
+        """Store `item`; return the older item of the same kind it replaced (None if empty)."""
+        kind = "urgent" if urgent else "normal"
         with self._changed:
-            replaced, self._item = self._item, item
+            replaced, self._items[kind] = self._items[kind], item
             self._changed.notify()
         return replaced
 
     def take(self, timeout):
-        """Return the waiting item and empty the slot, or None after `timeout` seconds."""
+        """Return the waiting item (urgent first) and remove it, or None after `timeout` seconds."""
         with self._changed:
-            if self._item is None:
+            if not any(self._items.values()):
                 self._changed.wait(timeout)
-            item, self._item = self._item, None
-        return item
+            for kind in ("urgent", "normal"):
+                if self._items[kind] is not None:
+                    item, self._items[kind] = self._items[kind], None
+                    return item
+        return None
 
 
 class VisionWorker:
     """Analyzes stored frames in two background threads ("lanes"):
 
     - fast lane: YOLO objects (~0.15 s) → stairs/door alerts right away → objects saved.
+      If YOLO saw a sign/door, the frame is also given to the OCR lane as URGENT, with its boxes.
     - slow lane: OCR (seconds on a CPU) on the newest frame whenever it is free → text saved.
+      Urgent (sign) frames go first, and only their sign crops are read (much faster).
 
     Before, both ran one after the other in ONE thread: frames waited behind slow OCR, so
     alerts were often older than ALERT_MAX_AGE_SECONDS and thrown away. Now OCR can't delay them.
@@ -355,7 +358,10 @@ class VisionWorker:
 
     def __init__(self):
         self._fast_slot = NewestSlot()   # (frame_id, frame, captured_at) waiting for YOLO
-        self._ocr_slot = NewestSlot()    # (frame_id, frame, captured_at) waiting for OCR
+        # (frame_id, frame, captured_at, objects) waiting for OCR; objects only for urgent frames
+        self._ocr_slot = NewestSlot()
+        self._ocr_done = deque(maxlen=20)  # ids fully read, so a frame is not read twice
+        self._whole_empty = deque(maxlen=20)  # ids whose WHOLE frame was read and had no text
         self._save_lock = threading.Lock()  # both lanes update the same row + its embedding
         self._stop_event = threading.Event()
 
@@ -374,10 +380,9 @@ class VisionWorker:
 
     def submit(self, frame_id, frame, captured_at):
         """Give a new frame to both lanes. A frame still waiting in a lane is replaced."""
-        item = (frame_id, frame, captured_at)
-        if self._fast_slot.put(item):
+        if self._fast_slot.put((frame_id, frame, captured_at)):
             log.info("YOLO busy: an older frame skipped object detection")
-        skipped = self._ocr_slot.put(item)
+        skipped = self._ocr_slot.put((frame_id, frame, captured_at, None))
         if skipped:
             log.debug("OCR busy: frame %d kept without text", skipped[0])  # normal on a CPU
 
@@ -401,6 +406,8 @@ class VisionWorker:
             alerts.check_objects(frame_id, objects, captured_at)
         except Exception:
             log.exception("Alert check failed for frame %d", frame_id)  # still save the objects
+        if vision.has_priority_label(objects):  # a sign/door may carry text: read it first
+            self._ocr_slot.put((frame_id, frame, captured_at, objects), urgent=True)
         caption = vision.build_caption(objects)
         with self._save_lock:
             row = db.update_frame_objects(frame_id, objects, caption)
@@ -408,14 +415,28 @@ class VisionWorker:
         log.info("Frame %d objects in %.2f s (%.1f s after capture): [%s]",
                  frame_id, time.monotonic() - started, delay, caption)
 
-    def read_text(self, frame_id, frame, captured_at):
-        """Slow lane: OCR → save the text (the embedding is rebuilt with the objects)."""
+    def read_text(self, frame_id, frame, captured_at, objects=None):
+        """Slow lane: OCR (sign crops first if `objects` has signs) → save the text
+        (the embedding is rebuilt with the objects)."""
+        if frame_id in self._ocr_done:
+            return  # already read (it was waiting both as urgent and as normal)
+        whole_already_read = frame_id in self._whole_empty
         started = time.monotonic()
-        ocr_text, ocr_conf = vision.run_ocr(frame)
+        ocr_text, ocr_conf, how = vision.read_frame_text(frame, objects,
+                                                         whole_frame=not whole_already_read)
+        # Done for good, unless a whole-frame read found nothing: then the sign crops (if YOLO
+        # saw a sign) may still read the frame later, from the urgent slot.
+        if ocr_text or objects is not None:
+            self._ocr_done.append(frame_id)
+        if not ocr_text:
+            if whole_already_read:
+                return  # still nothing: the row already says "no text", nothing to save
+            if how.startswith("frame"):
+                self._whole_empty.append(frame_id)  # don't read this whole frame again
         with self._save_lock:
             row = db.update_frame_ocr(frame_id, ocr_text, ocr_conf)
             self._save_embedding(frame_id, row)
-        log.info("Frame %d OCR in %.1f s: %r", frame_id, time.monotonic() - started, ocr_text)
+        log.info("Frame %d OCR (%s) in %.1f s: %r", frame_id, how, time.monotonic() - started, ocr_text)
 
     def _save_embedding(self, frame_id, row):
         """Embed "Objects: ... Text: ..." from the row as it is NOW (both lanes' results).

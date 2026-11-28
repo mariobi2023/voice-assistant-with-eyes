@@ -20,9 +20,10 @@ is `docs/project-brief.pdf`.
 
 - `mobile/` — Flutter (flutter_webrtc, speech_to_text, flutter_tts)
 - `mediamtx/` — MediaMTX streaming server (WHIP in, RTSP/WHEP out)
-- `server/` — Python 3.11+, FastAPI, OpenCV, EasyOCR, Ultralytics YOLO,
-  sentence-transformers, PostgreSQL + pgvector, Gemini API
+- `server/` — Python 3.11+, FastAPI, OpenCV, EasyOCR, Ultralytics YOLOE-11s-seg,
+  sentence-transformers, PostgreSQL + pgvector, Gemini API `gemini-3.5-flash-lite` (fallback: another Gemini model with a second key)
 - `dashboard/` — React + Vite
+- `benchmarks/` — tests only (model / OCR / detector comparisons → Excel), imports `server/app`; not part of the live server
 
 ## Conventions
 

@@ -31,6 +31,7 @@ rapidocr_onnxruntime==1.4.4      # optional faster OCR (ONNX) for en/fr: OCR_LAT
 psycopg[binary]==3.2.3           # PostgreSQL driver
 psycopg-pool==3.2.4              # connection pool shared by the background threads and web requests
 pgvector==0.5.1                  # store/read numpy vectors in PostgreSQL "vector" columns
+minio==7.2.20                    # client for the MinIO object storage server (frame JPEGs, STORAGE=minio)
 
 # --- Web API and answer model ---
 fastapi==0.141.1                 # the web API (/ask, /status, ...) with automatic /docs page

@@ -14,10 +14,10 @@ from datetime import datetime
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app import alerts, assistant, config, db, vision
+from app import alerts, assistant, config, db, storage, vision
 from app.ingest import setup_logging, start_pipeline
 from app.languages import normalize_language
 
@@ -196,11 +196,11 @@ def frame_image(frame_id: int):
     frame = db.get_frame(frame_id)
     if frame is None:
         raise HTTPException(status_code=404, detail="Frame not found (maybe deleted by retention)")
-    path = (config.SERVER_DIR / frame["image_path"]).resolve()
-    if config.FRAMES_DIR.resolve() not in path.parents or not path.is_file():
-        raise HTTPException(status_code=404, detail="Image file not found")
+    jpeg = storage.load_bytes(frame["image_path"])  # from MinIO or disk (see storage.py)
+    if jpeg is None:
+        raise HTTPException(status_code=404, detail="Image not found")
     # A frame's image never changes, so the browser may cache it (no re-download every 5 s).
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
 
 
 @app.get("/qa", response_model=list[QaOut])

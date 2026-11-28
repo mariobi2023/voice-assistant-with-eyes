@@ -24,7 +24,7 @@ Workflow: **Stream → Remember → Ask → Answer**
 | **Say "I'm not sure"** | Weak retrieval → "I'm not sure" + short reason in the user's language, without calling the model. The model is told to reply exactly "I'm not sure" when unsure. |
 | **Answer only from the camera** | The model only receives the retrieved frames, their OCR text and detected objects. |
 | **At least two languages** | English, French, Arabic everywhere (STT, TTS, OCR, prompts, messages). |
-| **Delete old frames** | Retention thread deletes rows **and** JPEG files older than 30 min (`retention.py`). |
+| **Delete old frames** | Retention thread deletes rows **and** JPEG images (MinIO objects or files) older than 30 min (`retention.py`). |
 | **Test only with people who agree** | Organisational rule for the test sessions. |
 
 ## 3. System diagram
@@ -43,7 +43,7 @@ Workflow: **Stream → Remember → Ask → Answer**
                                    └────────┬─────────┘  └────────────────┘
                                             ▼
                                PostgreSQL + pgvector
-                               + frames/*.jpg on disk (faces blurred)
+                               + MinIO bucket of frame JPEGs (faces blurred)
                                             │
                                VLM: Gemini API (main model)
                                     fallback: same model + second key
@@ -62,6 +62,7 @@ Workflow: **Stream → Remember → Ask → Answer**
 | Object detection | Ultralytics **YOLOE-11s-seg** `yoloe-11s-seg.pt` with our own class list (boxes only) | COCO YOLO has no "door"/"stairs"; chosen over YOLO-World v2 s/m with the detector benchmark |
 | Embeddings | `paraphrase-multilingual-MiniLM-L12-v2` (384 dims) | multilingual: an Arabic question matches English text |
 | Database | PostgreSQL + pgvector (HNSW, cosine) | own small migration runner |
+| Image storage | MinIO (S3-compatible object storage, `minio.exe`, no Docker) + `minio` Python client | `STORAGE=disk` keeps JPEGs in `server/frames/` instead |
 | Vision-language model | Gemini `gemini-3.5-flash-lite` | fallback: the same model with a second API key |
 | Speech-to-text / TTS | Phone built-in (`speech_to_text`, `flutter_tts`) | |
 | Dashboard | React 18 + Vite 5, WHEP player | REST polling every 5 s |
@@ -92,7 +93,7 @@ Ingest thread (ingest.py), ~2 frames checked per second (SAMPLE_FPS = 2):
 2. Sharp?   Laplacian variance >= SHARPNESS_MIN (10)            else drop
 3. New?     pHash distance to last kept frame >= HASH_MIN (5)  else drop
 4. Privacy  detect faces (YuNet, score >= 0.7) and blur them    if this fails → drop
-5. Save     JPEG to server/frames/<timestamp>.jpg + row in "frames" (no OCR yet)
+5. Save     JPEG as frames/<timestamp>.jpg in MinIO (or on disk) + row in "frames" (no OCR yet)
 6. Submit   frame → both vision lanes (each holds only the NEWEST waiting frame)
 
 VisionWorker, two threads ("lanes"), so slow OCR never delays an alert:
@@ -132,8 +133,25 @@ frame, so the answer is about the current picture. YOLO runs on it **synchronous
 before the model call, so the model gets the objects as evidence; when nothing is detected the
 confidence drops to 0.5 (or "I'm not sure" if `NOW_REQUIRE_OBJECTS = True`).
 
+**Image storage** (`storage.py`): frame JPEGs go to a local **MinIO** server (object storage
+with the S3 API), bucket `voice-assistant-frames`, object name = `image_path`
+(`frames/<timestamp>.jpg`). `STORAGE=disk` in `.env` keeps them in `server/frames/` instead; the
+rest of the code only calls `storage.save_frame / load_image / load_bytes / delete_frames`.
+MinIO runs without Docker as one program (`minio.exe`, an older community release or built with
+`go install github.com/minio/minio@latest`):
+
+```powershell
+$env:MINIO_ROOT_USER = "<user>"; $env:MINIO_ROOT_PASSWORD = "<password>"
+.\minio.exe server C:\minio-data --console-address ":9001"   # S3 API :9000, web console :9001
+```
+
+The same user/password go in `server/.env` as `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`. The bucket
+is created at first use. If MinIO is down, frames are dropped (logged) and the stream keeps running.
+
 **Retention** (`retention.py`): every 60 s, delete rows older than `RETENTION_MINUTES` (30),
-then their JPEG files, then any leftover JPEG older than that in `frames/`.
+then their images, then any leftover image older than that in the bucket (or `frames/`).
+MinIO's lifecycle rules only count whole days, so our thread does the 30-min deletion; a 1-day
+expiry rule is set on the bucket as a safety net for when the server was off.
 
 **Image enhancement (bonus, `enhance.py`):** dark frames (brightness < `DARK_MAX`) are brightened
 before the sharpness check, and slightly blurry frames get a mild unsharp mask so OCR reads
@@ -367,7 +385,8 @@ voice-assistant-with-eyes/
 │   │   ├── migrate.py      # applies migrations/*.sql once each
 │   │   ├── assistant.py    # route → retrieve → Gemini (+ fallback key) → "safe" check → log
 │   │   ├── languages.py    # EN/FR/AR texts, keywords, "safe" patterns
-│   │   └── retention.py    # delete old frames (rows + files)
+│   │   ├── storage.py      # frame JPEGs in MinIO (or frames/ on disk): save, load, delete
+│   │   └── retention.py    # delete old frames (rows + images)
 │   ├── migrations/
 │   ├── setup_database.sql
 │   ├── requirements.txt
