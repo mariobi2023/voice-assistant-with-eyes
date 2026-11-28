@@ -45,7 +45,7 @@ details go in what the speaker says.
 ## Slide 4 — Architecture
 
 - Show the diagram from the README: Phone → MediaMTX → Backend → PostgreSQL + pgvector,
-  Dashboard, Gemini / Ollama.
+  Dashboard, Gemini.
 - The 4 steps: **Stream → Remember → Ask → Answer**.
 
 **Speaker:** Samer (overview), Mario (backend boxes)
@@ -61,7 +61,7 @@ details go in what the speaker says.
 | Backend | Python, FastAPI, OpenCV |
 | Vision | EasyOCR, YOLO-World, YuNet face blur |
 | Database | PostgreSQL + pgvector, multilingual embeddings |
-| AI answer | Gemini flash-lite, Ollama fallback |
+| AI answer | Gemini flash-lite |
 | Dashboard | React + Vite |
 
 Why: free tools, run on a normal laptop CPU, multilingual.
@@ -101,7 +101,7 @@ Why: free tools, run on a normal laptop CPU, multilingual.
   **past** (meaning search in the last 3 minutes).
 - Weak evidence → "I'm not sure" without calling the model.
 - Gemini gets the 2 best frames + OCR + objects; answer in max 2 sentences, in the user's
-  language. Ollama on the laptop if Gemini fails.
+  language. If Gemini fails, the assistant says "I'm not sure".
 - Whole answer in under 12 s (the phone waits 15 s).
 
 **Speaker:** Mario
@@ -184,7 +184,7 @@ To fill in after the test sessions:
 | Dashboard | OCR, YOLO-World, embeddings |
 | Proactive warnings (app) | PostgreSQL + pgvector, retention |
 | Integration with the backend, tests | AI assistant and API (`/ask`, dashboard endpoints) |
-| Documentation | Gemini / Ollama tuning |
+| Documentation | Gemini tuning |
 
 Details: [TEAM.md](TEAM.md).
 

@@ -144,19 +144,13 @@ GEMINI_THINKING_LEVEL = "minimal"  # least "thinking" = fastest answer (not supp
 GEMINI_REQUEST_TIMEOUT_SECONDS = 10  # one request; Google rejects deadlines under 10 s
 GEMINI_RESEND_AFTER_SECONDS = 5  # not sooner: on a slow upload a 2nd copy slows the 1st one down
 GEMINI_MAX_COPIES = 2       # each copy counts against the free-tier rate limit
-GEMINI_BUDGET_SECONDS = 9   # stop waiting for Gemini after this (then Ollama gets the time left)
+# Gemini may use the whole ANSWER_DEADLINE_SECONDS; no answer by then → "I'm not sure".
 # The upload speed is the bottleneck. Measured with the same photo: 134 KB → 9.9 s,
 # 73 KB → 6-24 s, 43 KB (384 px) → 3.4-5.5 s, with the same correct answer. So images are
 # shrunk to 384 px and only the most relevant ones are sent (others go as text: OCR + objects).
 GEMINI_IMAGE_WIDTH = 384
-MODEL_JPEG_QUALITY = 70     # JPEG quality of images sent to Gemini/Ollama
+MODEL_JPEG_QUALITY = 70     # JPEG quality of images sent to Gemini
 MAX_IMAGES_PER_QUESTION = 2
-# 127.0.0.1, not "localhost": on Windows "localhost" tries IPv6 first, which doubles the wait
-# when Ollama is not running.
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
-OLLAMA_CONNECT_TIMEOUT_SECONDS = 1  # Ollama runs on this PC: if it doesn't connect in 1 s, it's off
-OLLAMA_MODEL = "qwen2.5vl:3b"  # small vision model, runs on CPU
-OLLAMA_IMAGE_WIDTH = 512    # Ollama on CPU is slow: send ONE small image only
 ANSWER_MAX_TOKENS = 300
 
 # ---------- Benchmark endpoints (/benchmark/*, tests only: nothing is stored) ----------

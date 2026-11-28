@@ -36,7 +36,7 @@ what the camera saw a moment ago.
                                         + server/frames/*.jpg (faces blurred,
                                           deleted after 30 min)
                                                       │
-                                        Answer model: Gemini API → fallback Ollama (local)
+                                        Answer model: Gemini API
 ```
 
 Warnings ("Stairs ahead.") reach the phone over `GET /events` (Server-Sent Events, one open
@@ -57,7 +57,7 @@ Full details (pipeline, database schema, answer flow, API): [docs/ARCHITECTURE.m
 | Objects | Ultralytics YOLO-World (`yolov8s-worldv2`) with our own classes ("door", "stairs", "exit sign"…) |
 | Embeddings | sentence-transformers `paraphrase-multilingual-MiniLM-L12-v2` (384 dims) |
 | Database | PostgreSQL + pgvector (HNSW index, cosine similarity) |
-| Answer model | Gemini `gemini-3.5-flash-lite`, fallback Ollama `qwen2.5vl:3b` |
+| Answer model | Gemini `gemini-3.5-flash-lite` |
 | Dashboard (`dashboard/`) | React 18 + Vite 5 |
 | Languages | English, French, Arabic |
 
@@ -107,8 +107,7 @@ notepad .env
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-Check it at http://localhost:8000/docs. Optional offline fallback:
-install [Ollama](https://ollama.com) and run `ollama pull qwen2.5vl:3b`.
+Check it at http://localhost:8000/docs.
 
 ### 3. Dashboard (`dashboard/`)
 

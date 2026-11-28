@@ -3,11 +3,10 @@
   question + language
     → 1. ROUTE    which kind of question? ("now", "text" or "past")
     → 2. RETRIEVE the stored frames that can answer it (or decide "I'm not sure")
-    → 3. GENERATE a short answer from those frames only (Gemini, fallback Ollama)
+    → 3. GENERATE a short answer from those frames only (Gemini)
     → 4. CHECK    remove any "safe" claim (in code, not only in the prompt)
     → 5. LOG      save it in qa_log
 """
-import base64
 import logging
 import re
 import sys
@@ -17,7 +16,6 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 import cv2
 import httpx
-import requests
 
 from app import config, db, embeddings, vision
 from app.ingest import capture_live_frame, resize_to_max_width
@@ -238,26 +236,6 @@ def ask_gemini_first_answer(system_prompt, user_text, images, stop_at):
     return None
 
 
-def ask_ollama(system_prompt, user_text, images, timeout):
-    """Fallback: local Ollama vision model, ONE small image (CPU is slow)."""
-    response = requests.post(
-        f"{config.OLLAMA_URL}/api/chat",
-        json={
-            "model": config.OLLAMA_MODEL,
-            "stream": False,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_text,
-                 "images": [base64.b64encode(img).decode("ascii") for img in images[:1]]},
-            ],
-            "options": {"temperature": 0.2, "num_predict": 120},
-        },
-        timeout=(config.OLLAMA_CONNECT_TIMEOUT_SECONDS, timeout),  # (connect, read)
-    )
-    response.raise_for_status()
-    return response.json()["message"]["content"]
-
-
 def build_prompts(question, language, frames):
     """The system prompt (rules) and the user text (evidence + question) sent to the model.
     Shared with the benchmark, so it tests exactly the same prompt as /ask."""
@@ -269,35 +247,23 @@ def build_prompts(question, language, frames):
 
 
 def generate_answer(question, language, frames, deadline):
-    """Ask Gemini; if it fails (error, 429 rate limit, timeout) ask Ollama with the time left.
-    Returns (answer text, model name), or (None, "none") if both failed."""
+    """Ask Gemini, waiting at most until `deadline`.
+    Returns (answer text, model name), or (None, "none") if Gemini gave no answer
+    (error, 429 rate limit, timeout, or no API key): the caller then says "I'm not sure"."""
     global last_model_used
+    if not config.GEMINI_API_KEY:
+        log.warning("GEMINI_API_KEY is not set: cannot answer")
+        return None, "none"
+
     system_prompt, user_text = build_prompts(question, language, frames)
-
-    if config.GEMINI_API_KEY:
-        images = [load_jpeg(f["image_path"], config.GEMINI_IMAGE_WIDTH)
-                  for f in frames[:config.MAX_IMAGES_PER_QUESTION]]  # most relevant first
-        stop_at = min(deadline, time.monotonic() + config.GEMINI_BUDGET_SECONDS)
-        answer = ask_gemini_first_answer(system_prompt, user_text, images, stop_at)
-        if answer:
-            last_model_used = config.GEMINI_MODEL
-            return answer, config.GEMINI_MODEL
-        log.warning("Gemini did not answer, trying Ollama")
-    else:
-        log.warning("GEMINI_API_KEY is not set, trying Ollama")
-
-    time_left = deadline - time.monotonic()
-    if time_left < 2:
-        log.warning("No time left for Ollama (%.1f s)", time_left)
+    images = [load_jpeg(f["image_path"], config.GEMINI_IMAGE_WIDTH)
+              for f in frames[:config.MAX_IMAGES_PER_QUESTION]]  # most relevant first
+    answer = ask_gemini_first_answer(system_prompt, user_text, images, deadline)
+    if not answer:
+        log.warning("Gemini did not answer before the deadline")
         return None, "none"
-    try:
-        images = [load_jpeg(f["image_path"], config.OLLAMA_IMAGE_WIDTH) for f in frames[:1]]
-        answer = ask_ollama(system_prompt, user_text, images, timeout=time_left)
-        last_model_used = config.OLLAMA_MODEL
-        return answer.strip(), config.OLLAMA_MODEL
-    except Exception as error:
-        log.warning("Ollama failed too (%s)", str(error)[:200])
-        return None, "none"
+    last_model_used = config.GEMINI_MODEL
+    return answer, config.GEMINI_MODEL
 
 
 # ---------- 4. Check: never "safe" ----------
@@ -354,7 +320,7 @@ def warm_up():
     if config.GEMINI_API_KEY:
         get_gemini_client()
     embeddings.embed_text("warm up")
-    log.info("Assistant ready (answer model: %s, fallback: %s)", config.GEMINI_MODEL, config.OLLAMA_MODEL)
+    log.info("Assistant ready (answer model: %s)", config.GEMINI_MODEL)
 
 
 # ---------- Helper command ----------

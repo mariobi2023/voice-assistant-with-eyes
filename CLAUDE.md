@@ -21,7 +21,7 @@ is `docs/project-brief.pdf`.
 - `mobile/` — Flutter (flutter_webrtc, speech_to_text, flutter_tts)
 - `mediamtx/` — MediaMTX streaming server (WHIP in, RTSP/WHEP out)
 - `server/` — Python 3.11+, FastAPI, OpenCV, EasyOCR, Ultralytics YOLO,
-  sentence-transformers, PostgreSQL + pgvector, Gemini API (fallback: Ollama)
+  sentence-transformers, PostgreSQL + pgvector, Gemini API
 - `dashboard/` — React + Vite
 
 ## Conventions

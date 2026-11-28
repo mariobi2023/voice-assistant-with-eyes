@@ -45,8 +45,7 @@ Workflow: **Stream → Remember → Ask → Answer**
                                PostgreSQL + pgvector
                                + frames/*.jpg on disk (faces blurred)
                                             │
-                               VLM: Gemini API (main)
-                                    Ollama local (fallback)
+                               VLM: Gemini API
 ```
 
 ## 4. Tech stack
@@ -62,7 +61,7 @@ Workflow: **Stream → Remember → Ask → Answer**
 | Object detection | Ultralytics **YOLO-World** `yolov8s-worldv2.pt` with our own class list | COCO YOLO has no "door"/"stairs" |
 | Embeddings | `paraphrase-multilingual-MiniLM-L12-v2` (384 dims) | multilingual: an Arabic question matches English text |
 | Database | PostgreSQL + pgvector (HNSW, cosine) | own small migration runner |
-| Vision-language model | Gemini `gemini-3.5-flash-lite` | fallback: Ollama `qwen2.5vl:3b` on CPU |
+| Vision-language model | Gemini `gemini-3.5-flash-lite` | several API keys used in turn |
 | Speech-to-text / TTS | Phone built-in (`speech_to_text`, `flutter_tts`) | |
 | Dashboard | React 18 + Vite 5, WHEP player | REST polling every 5 s |
 
@@ -177,7 +176,7 @@ LIMIT 3;
 question + language ("en" | "fr" | "ar", sent by the phone — never guessed)
   → 1. ROUTE     keywords decide the question type: "text", else "now", else "past"
   → 2. RETRIEVE  frames for that type (or decide "I'm not sure" without calling the model)
-  → 3. GENERATE  Gemini, fallback Ollama, all within a 12 s deadline
+  → 3. GENERATE  Gemini, within a 12 s deadline
   → 4. CHECK     remove any "safe" sentence (code, not only prompt)
   → 5. LOG       save in qa_log → return {answer, confidence, frame_ids} → phone speaks it
 ```
@@ -193,13 +192,12 @@ question + language ("en" | "fr" | "ar", sent by the phone — never guessed)
 ### Model call and timing
 
 - Phone timeout 15 s → server deadline **`ANSWER_DEADLINE_SECONDS` = 12 s**.
-- Gemini gets at most 9 s. The 2 most relevant frames go as images (384 px wide, JPEG 70),
+- Gemini may use the whole 12 s. The 2 most relevant frames go as images (384 px wide, JPEG 70),
   the others as text only (OCR + objects). Minimal "thinking", temperature 0.2.
 - Each request opens a new connection. If no answer after 5 s, the same request is sent again
   (max 2 copies) and the first good answer wins.
-- If Gemini fails (error, HTTP 429 rate limit, no answer) → Ollama `qwen2.5vl:3b` with the
-  time left (one 512 px image, needs at least 2 s left).
-- If both fail → "I'm not sure. I can't analyse the image right now."
+- If Gemini fails (error, HTTP 429 rate limit, no answer by the deadline) → "I'm not sure.
+  I can't analyse the image right now."
 - Confidence: 0.85 (OCR keyword match), 0.8 (now), similarity (past), 0.6 (text fallback);
   capped at 0.3 if the model says "I'm not sure", 0.2 when we answer "I'm not sure" ourselves.
 
@@ -299,7 +297,7 @@ voice-assistant-with-eyes/
 │   │   ├── embeddings.py   # multilingual sentence embeddings
 │   │   ├── db.py           # every SQL query (Postgres + pgvector)
 │   │   ├── migrate.py      # applies migrations/*.sql once each
-│   │   ├── assistant.py    # route → retrieve → Gemini/Ollama → "safe" check → log
+│   │   ├── assistant.py    # route → retrieve → Gemini → "safe" check → log
 │   │   ├── languages.py    # EN/FR/AR texts, keywords, "safe" patterns
 │   │   ├── retention.py    # delete old frames (rows + files)
 │   │   ├── benchmark.py    # benchmarks on uploaded images (models, enhancement, retrieval)
@@ -326,7 +324,7 @@ Details: [TEAM.md](TEAM.md).
 1. ✅ MediaMTX running; publish from a browser/phone to `/cam`; view it.
 2. ✅ `ingest.py` reads RTSP and saves selected frames (with faces blurred).
 3. ✅ OCR + YOLO-World + embeddings → PostgreSQL.
-4. ✅ `/ask` endpoint (routing, retrieval, Gemini + Ollama, "not sure", "safe" filter).
+4. ✅ `/ask` endpoint (routing, retrieval, Gemini, "not sure", "safe" filter).
 5. ✅ Flutter app: stream + voice question + spoken answer (EN/FR/AR).
 6. ✅ Dashboard: live view, status, timeline with images, Q&A history.
 7. Bonuses: ✅ warnings in the app · ✅ `/events` warnings on the server · ✅ image enhancement.
