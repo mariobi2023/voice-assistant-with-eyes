@@ -254,13 +254,13 @@ class _StreamScreenState extends State<StreamScreen> {
                     const SizedBox(height: 12),
                   ],
 
-                  // Takes all the space left: answer (scrolls if long) + Ask button.
+                  _buildStartStopButton(streaming),
+                  const SizedBox(height: 12),
+
+                  // Takes all the space left: answer (scrolls if long) + Ask button at the bottom.
                   Expanded(
                     child: AskPanel(key: _askKey, voice: _voice, info: _buildInfo(talkBackOn)),
                   ),
-                  const SizedBox(height: 12),
-
-                  _buildStartStopButton(streaming),
                 ],
               ),
             ),
