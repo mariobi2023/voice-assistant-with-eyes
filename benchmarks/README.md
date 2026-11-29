@@ -29,7 +29,6 @@ from the **repository root**:
 ```powershell
 python -m benchmarks.cli objects        # detectors (+ images/labels.json: {"a.jpg": ["door"]})
 python -m benchmarks.cli enhancement    # OCR + objects before vs after enhancement
-python -m benchmarks.cli ocr --expected exit,sortie
 python -m benchmarks.cli frames         # would ingest keep or drop each picture?
 python -m benchmarks.cli models --question "What does the sign say?" --expected exit
 python -m benchmarks.cli full   --question "What is in front of me?"

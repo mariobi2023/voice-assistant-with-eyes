@@ -1,5 +1,5 @@
 """/benchmark/* endpoints: upload test images in Swagger and compare Gemini models, object
-detectors, OCR engines, the image enhancement, retrieval and frame selection. Logic: core.py.
+detectors, the image enhancement, retrieval and frame selection. Logic: core.py.
 
 This is its OWN small web server, separate from the live backend (which no longer has these
 routes). Run it from the repository root with the server's virtual environment:
@@ -71,17 +71,6 @@ def enhancement(files: Files, language: Language = "en", mode: Mode = "auto",
     (brightness, sharpness, words read, OCR confidence, objects gained/lost, time)."""
     images = _load_images(files)
     return _run(format, core.run_enhancement, images, normalize_language(language), mode)
-
-
-@router.post("/ocr")
-def ocr(files: Files, language: Language = "en", expected: Expected = "",
-        enhance: Annotated[bool, Form(description="Enhance images first, like the pipeline")] = True,
-        format: Format = "json"):
-    """OCR engines compared: EasyOCR vs RapidOCR (ONNX), on the whole frame vs only the crops of
-    YOLO sign/door boxes. Text, words, confidence, time and frames per minute per variant."""
-    images = _load_images(files)
-    return _run(format, core.run_ocr_engines, images, normalize_language(language),
-                _split(expected), enhance)
 
 
 @router.post("/objects")

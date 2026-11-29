@@ -1,8 +1,8 @@
 """Vision: read text (OCR) and find objects in a kept frame.
 
 - OCR:     Two readers, because one EasyOCR reader cannot mix Arabic with French:
-             "latin"  ["en", "fr"]  (EasyOCR, or RapidOCR/ONNX if OCR_LATIN_ENGINE = "rapidocr")
-             "arabic" ["ar", "en"]  (always EasyOCR)
+             "latin"  ["en", "fr"]
+             "arabic" ["ar", "en"]
            The reader of the ACTIVE language (the user's last question) is used most of the time;
            every OCR_OTHER_READER_EVERY-th frame uses the other one, so an Arabic user still
            hears French signs. Whole frames are read on a smaller copy (OCR_MAX_WIDTH).
@@ -29,7 +29,6 @@ from app import config
 log = logging.getLogger("vision")
 
 _ocr_readers = {}             # reader key ("latin" / "arabic") -> easyocr.Reader
-_rapid_engine = None          # RapidOCR engine (only if OCR_LATIN_ENGINE = "rapidocr")
 _ocr_frame_counter = itertools.count(1)  # numbers the whole-frame OCR runs (reader alternation)
 _yolo_models = {}             # base model file name (e.g. "yoloe-11s-seg.pt") -> model with our classes
 _load_lock = threading.Lock()  # load each model only once, even if two threads ask
@@ -64,23 +63,6 @@ def _reader_key(language):
 def other_language(language):
     """A language served by the OTHER reader: Arabic for en/fr users, English for Arabic users."""
     return "en" if language == "ar" else "ar"
-
-
-def _uses_rapidocr(language, engine=None):
-    """RapidOCR replaces EasyOCR only for the Latin reader (its default model has no Arabic).
-    engine: "easyocr" / "rapidocr" to force one (benchmark), None = OCR_LATIN_ENGINE."""
-    return (engine or config.OCR_LATIN_ENGINE) == "rapidocr" and _reader_key(language) == "latin"
-
-
-def get_rapid_engine():
-    """Return the RapidOCR (ONNX Runtime) engine, loading it the first time."""
-    global _rapid_engine
-    with _load_lock:
-        if _rapid_engine is None:
-            from rapidocr_onnxruntime import RapidOCR  # optional dependency, see requirements.txt
-            log.info("Loading RapidOCR (ONNX) for the Latin reader...")
-            _rapid_engine = RapidOCR()
-        return _rapid_engine
 
 
 def get_ocr_reader(language):
@@ -165,20 +147,12 @@ def get_yolo_model(model_name=None):
         return _yolo_models[model_name]
 
 
-def _load_ocr(language):
-    """Load the OCR engine that serves this language."""
-    if _uses_rapidocr(language):
-        get_rapid_engine()
-    else:
-        get_ocr_reader(language)
-
-
 def load_models():
     """Load everything at startup, so the first frame is not slow.
     Both readers are loaded when the second reader is used (they alternate)."""
-    _load_ocr(_active_language)
+    get_ocr_reader(_active_language)
     if config.OCR_OTHER_READER_EVERY or config.OCR_OTHER_READER_ON_EMPTY_CROPS:
-        _load_ocr(other_language(_active_language))
+        get_ocr_reader(other_language(_active_language))
     get_yolo_model()
 
 
@@ -194,13 +168,10 @@ def shrink_for_ocr(frame):
     return cv2.resize(frame, (config.OCR_MAX_WIDTH, int(height * scale)), interpolation=cv2.INTER_AREA)
 
 
-def _read_pieces(image, language, engine=None):
-    """OCR one image with the engine of `language`. Returns [(text, confidence)] above OCR_MIN_CONF."""
+def _read_pieces(image, language):
+    """OCR one image with the reader of `language`. Returns [(text, confidence)] above OCR_MIN_CONF."""
     with _ocr_lock:  # one OCR at a time (the vision lane and the benchmark share the models)
-        if _uses_rapidocr(language, engine):
-            results, _elapsed = get_rapid_engine()(image)  # [[box, text, score]] or None
-        else:
-            results = get_ocr_reader(language).readtext(image)  # [(box, text, confidence)]
+        results = get_ocr_reader(language).readtext(image)  # [(box, text, confidence)]
     pieces = [(str(text).strip(), float(conf)) for _box, text, conf in results or []]
     return [(t, c) for t, c in pieces if t and c >= config.OCR_MIN_CONF]
 
@@ -213,10 +184,10 @@ def _join_pieces(pieces):
     return text, round(sum(c for _, c in pieces) / len(pieces), 3)
 
 
-def run_ocr(frame, language=None, engine=None):
+def run_ocr(frame, language=None):
     """Read the text in the WHOLE frame (on a smaller copy). Returns (text, mean confidence),
     or ("", None) if none."""
-    return _join_pieces(_read_pieces(shrink_for_ocr(frame), language or _active_language, engine))
+    return _join_pieces(_read_pieces(shrink_for_ocr(frame), language or _active_language))
 
 
 # ---------- OCR: sign crops (read only where YOLO saw a sign) ----------
@@ -247,7 +218,7 @@ def crop_box(frame, box):
     return crop
 
 
-def run_ocr_on_crops(frame, boxes, language=None, engine=None):
+def run_ocr_on_crops(frame, boxes, language=None):
     """Read only the sign crops (from the full 960 px frame, so letters stay sharp).
     If the user's reader finds nothing, the other reader tries (crops are small, so it's cheap).
     Returns (text, mean confidence), or ("", None)."""
@@ -257,7 +228,7 @@ def run_ocr_on_crops(frame, boxes, language=None, engine=None):
     if config.OCR_OTHER_READER_ON_EMPTY_CROPS:
         languages.append(other_language(language))
     for lang in languages:
-        pieces = [p for crop in crops for p in _read_pieces(crop, lang, engine)]
+        pieces = [p for crop in crops for p in _read_pieces(crop, lang)]
         if pieces:
             return _join_pieces(pieces)
     return "", None

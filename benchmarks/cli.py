@@ -5,7 +5,6 @@ with the server's virtual environment (python = server\\.venv\\Scripts\\python):
 
     python -m benchmarks.cli objects                 # YOLO models compared (labels.json, see below)
     python -m benchmarks.cli enhancement             # OCR + objects before vs after enhancement
-    python -m benchmarks.cli ocr --expected exit,sortie
     python -m benchmarks.cli frames                  # would ingest keep or drop each picture?
     python -m benchmarks.cli models --question "What does the sign say?" --expected exit
     python -m benchmarks.cli full   --question "What is in front of me?"
@@ -70,8 +69,6 @@ def run(args):
                                      not args.no_enhance)
     if args.benchmark == "enhancement":
         return core.run_enhancement(images, language, args.mode)
-    if args.benchmark == "ocr":
-        return core.run_ocr_engines(images, language, split(args.expected), not args.no_enhance)
     if args.benchmark == "frames":
         return core.run_frame_selection(images)
     if args.benchmark == "models":
@@ -89,16 +86,16 @@ def run(args):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")  # Arabic OCR text and "→" in the Windows console
-    parser =argparse.ArgumentParser(description="Run a benchmark on a folder of pictures → Excel file.")
-    parser.add_argument("benchmark", choices=["objects", "enhancement", "ocr", "frames", "models",
-                                              "full", "retrieval", "keys"])
+    parser = argparse.ArgumentParser(description="Run a benchmark on a folder of pictures → Excel file.")
+    parser.add_argument("benchmark", choices=["objects", "enhancement", "frames", "models", "full",
+                                              "retrieval", "keys"])
     parser.add_argument("--folder", default=str(DEFAULT_FOLDER), help="folder with the test pictures")
     parser.add_argument("--language", default="en", help="en, fr or ar")
     parser.add_argument("--models", help="comma-separated: YOLO .pt files (objects) or Gemini models")
     parser.add_argument("--labels", help="objects: labels JSON file (default: <folder>/labels.json)")
     parser.add_argument("--question", help="models / full: the question asked about every picture")
     parser.add_argument("--questions", help="retrieval: JSON file with the questions")
-    parser.add_argument("--expected", help="comma-separated words a correct answer / OCR text contains")
+    parser.add_argument("--expected", help="models / full: comma-separated words a correct answer contains")
     parser.add_argument("--mode", default="auto", choices=["auto", "force"], help="enhancement mode")
     parser.add_argument("--no-enhance", action="store_true", help="don't enhance pictures first")
     parser.add_argument("--out", help="Excel file to write (default: benchmarks/results/<name>_<date>.xlsx)")

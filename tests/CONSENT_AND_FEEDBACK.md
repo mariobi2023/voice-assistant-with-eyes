@@ -8,7 +8,7 @@ Print one copy per tester. Read the consent text aloud to testers who cannot rea
 ## Part 1 — Consent
 
 **Project:** Voice Assistant With Eyes — a university project (Multimedia Database & Image
-Processing, Fall 2026/2027) by Samer El Murr and Mario Bouissa.
+Processing, Fall 2026/2027).
 
 **What you will do:** hold a phone that streams its camera to our laptop, ask a few questions
 out loud ("What does the sign say?", "What is in front of me?") and listen to the answers.

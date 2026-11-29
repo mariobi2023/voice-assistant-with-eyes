@@ -90,10 +90,6 @@ EASYOCR_DIR = MODELS_DIR / "easyocr"
 OCR_READERS = {"en": ["en", "fr"], "fr": ["en", "fr"], "ar": ["ar", "en"]}
 OCR_MIN_CONF = 0.3          # ignore text pieces EasyOCR is less sure about
 OCR_MAX_WIDTH = 640         # OCR runs on a copy this wide (frames are 960): faster; tiny text may be lost. Tune.
-# OCR engine for the Latin (en/fr) reader: "easyocr" or "rapidocr" (ONNX, usually faster on a CPU;
-# needs `pip install rapidocr_onnxruntime`). Arabic always uses EasyOCR (RapidOCR's default model
-# has no Arabic). Compare both on your images first:  python -m benchmarks.cli ocr
-OCR_LATIN_ENGINE = os.getenv("OCR_LATIN_ENGINE", "easyocr")
 
 # Frames where YOLO sees one of these labels jump the OCR queue (they often carry text:
 # "what was written on the door I just passed?").

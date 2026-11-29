@@ -49,23 +49,27 @@ Workflow: **Stream → Remember → Ask → Answer**
                                     fallback: same model + second key
 ```
 
-## 4. Tech stack
+## 4. Tech stack — what we used and why
 
-| Layer | Implemented with | Notes |
+Everything is free and runs on a normal laptop **CPU** (no GPU, no Docker, no paid cloud
+except the Gemini free tier).
+
+| Layer | Implemented with | Why this one |
 |---|---|---|
-| Mobile app | Flutter (Android) + `flutter_webrtc`, `speech_to_text`, `flutter_tts`, `http`, `shared_preferences` | Warnings (SSE) via Dart's built-in `dart:io` `HttpClient` |
-| Streaming | MediaMTX (WHIP in, RTSP/WHEP out) | |
-| Backend | Python 3.12, FastAPI, Uvicorn | CPU only (no GPU needed) |
-| Frame selection | OpenCV (Laplacian variance), `imagehash` (pHash) | |
-| Privacy | OpenCV `FaceDetectorYN` (YuNet, 2023mar) | detection + blur only |
-| OCR (EN/FR/AR) | EasyOCR | two readers: `["en","fr"]` and `["ar","en"]` |
-| Object detection | Ultralytics **YOLOE-11s-seg** `yoloe-11s-seg.pt` with our own class list (boxes only) | COCO YOLO has no "door"/"stairs"; chosen over YOLO-World v2 s/m with the detector benchmark |
-| Embeddings | `paraphrase-multilingual-MiniLM-L12-v2` (384 dims) | multilingual: an Arabic question matches English text |
-| Database | PostgreSQL + pgvector (HNSW, cosine) | own small migration runner |
-| Image storage | MinIO (S3-compatible object storage, `minio.exe`, no Docker) + `minio` Python client | `STORAGE=disk` keeps JPEGs in `server/frames/` instead |
-| Vision-language model | Gemini `gemini-3.5-flash-lite` | fallback: the same model with a second API key |
-| Speech-to-text / TTS | Phone built-in (`speech_to_text`, `flutter_tts`) | |
-| Dashboard | React 18 + Vite 5, WHEP player | REST polling every 5 s |
+| Mobile app | Flutter (Android) + `flutter_webrtc`, `speech_to_text`, `flutter_tts`, `http`, `shared_preferences` | one code base, real WebRTC camera stream, the phone's own speech engines work offline-ish and know EN/FR/AR. Warnings (SSE) use Dart's built-in `HttpClient` |
+| Streaming | MediaMTX (WHIP in, RTSP/WHEP out) | one small `.exe`: takes WebRTC from the phone and gives RTSP to OpenCV and WebRTC to the browser, sub-second delay |
+| Backend | Python 3.12, FastAPI, Uvicorn | all the AI libraries are Python; FastAPI gives validation and a `/docs` page for free |
+| Frame selection | OpenCV (Laplacian variance), `imagehash` (pHash) | cheap tests (~1 ms) that drop blurry and duplicate frames before any AI runs |
+| Image enhancement | OpenCV CLAHE + gamma, unsharp mask (`enhance.py`) | dark / slightly blurry frames become readable for OCR instead of being dropped |
+| Privacy | OpenCV `FaceDetectorYN` (YuNet, 2023mar) | face **detection** only (no recognition), 0.3 MB model, built into OpenCV |
+| OCR (EN/FR/AR) | EasyOCR, two readers: `["en","fr"]` and `["ar","en"]` | reads Arabic **and** Latin scripts, CPU, free |
+| Object detection | Ultralytics **YOLOE-11s-seg** with our own class list (boxes only) | open vocabulary: COCO YOLO has no "door" or "stairs". Beat YOLO-World v2 s/m in our benchmark (F1 0.78 vs 0.50 / 0.41, §9) |
+| Embeddings | `paraphrase-multilingual-MiniLM-L12-v2` (384 dims) | small (~120 MB), fast on CPU, multilingual: an Arabic question matches English text |
+| Database | PostgreSQL + pgvector (HNSW, cosine) + pg_trgm | time, text, JSON and vectors in one SQL query ([DATABASE.md](DATABASE.md)) |
+| Image storage | MinIO (S3-compatible object storage, `minio.exe`, no Docker) + `minio` Python client | images out of the tables; `STORAGE=disk` keeps JPEGs in `server/frames/` instead |
+| Vision-language model | Gemini `gemini-3.5-flash-lite` (fallback: same model, second API key) | fastest model in our benchmark: 100 % answered, 3.3 s average (§9) |
+| Speech-to-text / TTS | Phone built-in (`speech_to_text`, `flutter_tts`) | no audio upload, no extra cost, works in the 3 languages |
+| Dashboard | React 18 + Vite 5, WHEP player | quick to build, live video in the browser without plugins; REST polling every 5 s |
 
 ## 5. Streaming
 
@@ -112,10 +116,9 @@ Slow lane (vision-ocr), 1-10 s per frame on a CPU, takes the urgent frame first,
 After each lane: embedding of "Objects: <caption>. Text: <ocr>" → UPDATE the row
 ```
 
-OCR engines: EasyOCR (`["en","fr"]`, `["ar","en"]`), or RapidOCR (ONNX Runtime) for the Latin
-reader with `OCR_LATIN_ENGINE=rapidocr`; Arabic always uses EasyOCR. Compare them on your own
-images with `python -m benchmarks.cli ocr` (engine × whole frame / sign crops). On a test frame, EasyOCR
-read a sign crop in 0.30 s against 1.05 s for the whole frame (same text).
+OCR engine: EasyOCR with two readers (`["en","fr"]`, `["ar","en"]`), because one EasyOCR reader
+cannot mix Arabic with French. On a test frame, it read a sign crop in 0.30 s against 1.05 s for
+the whole frame (same text): that is why signs are read as crops first.
 
 Measured on a CPU laptop (frames replayed at 1/s, OCR ~2 s at 960 px):
 single lane → 18 of 60 frames/min analyzed, alert delay ~4.7 s; two lanes → objects on
@@ -161,6 +164,9 @@ Thresholds are starting values and must be tuned on real footage.
 
 ## 7. Database schema
 
+Full explanation (what is stored where, indexes, the three kinds of search, retention, why
+these choices): **[DATABASE.md](DATABASE.md)**.
+
 Created by `server/setup_database.sql` (role, database, pgvector) and
 `server/migrations/0001_create_frames_and_qa_log.sql` (tables) and
 `0002_ocr_trigram_search.sql` (pg_trgm), applied automatically at startup. (0002 also added a GIN
@@ -193,6 +199,7 @@ CREATE TABLE qa_log (
     confidence   REAL NOT NULL DEFAULT 0,
     latency_ms   INT NOT NULL DEFAULT 0
 );
+CREATE INDEX qa_log_asked_at_idx ON qa_log (asked_at);
 ```
 
 Search by time **and** meaning (`db.search_similar`):
@@ -331,7 +338,7 @@ Test code for the results deliverable lives in its own top-level folder, `benchm
 routes. Two ways to run it, both from the repository root with the server's venv:
 
 - **Folder runner:** pictures in `benchmarks/images/` (gitignored), then
-  `python -m benchmarks.cli <objects|enhancement|ocr|frames|models|full|retrieval|keys>`
+  `python -m benchmarks.cli <objects|enhancement|frames|models|full|retrieval|keys>`
   → `benchmarks/results/<name>_<date>.xlsx`.
 - **Swagger:** `python -m uvicorn benchmarks.api:app --port 8001` → `http://localhost:8001/docs`
   (own process: no database, no stream; upload up to 25 images, 40 for `objects`).
@@ -345,10 +352,27 @@ Gemini free tier, retries) are in `benchmarks/settings.py`; live settings stay i
 | `objects` | detectors: **YOLOE-11s-seg (live)** vs YOLO-World v2 s / m — labels found/missed, precision, recall, F1, stairs/door alerts, speed (`labels.json` = expected labels) |
 | `models` / `full` | Gemini models: **gemini-3.5-flash-lite (live)** vs 3.5-flash, 3.1-flash-lite — answer, latency, correct, "not sure" (`full`: original AND enhanced image) |
 | `keys` | every Gemini API key × model: works or not, status, latency |
-| `ocr` | EasyOCR vs RapidOCR, whole frame vs sign crops |
 | `enhancement` | OCR + objects before vs after enhancement |
 | `retrieval` | questions × images: embedding similarity, top-1 accuracy |
 | `frames` | would ingest keep or drop each image, and why |
+
+Measured results (2026-11-28, laptop CPU, files in `benchmarks/results/`):
+
+| Answer model (15 questions, "What is in front of me?") | Answered | Avg latency | Median |
+|---|---|---|---|
+| **gemini-3.5-flash-lite (live)** | **15 / 15** | **3.3 s** | 3.2 s |
+| gemini-3.1-flash-lite | 14 / 15 | 8.3 s | 3.3 s |
+| gemini-3.5-flash | 2 / 15 (timeouts, 503) | 27.1 s | 27.1 s |
+
+| Detector (23 labelled images: door, stairs, chair, table) | Precision | Recall | F1 | Stairs/door alerts right | ms / frame |
+|---|---|---|---|---|---|
+| **YOLOE-11s-seg + aliases (live)** | 0.76 | **0.80** | **0.78** | **11** (1 false) | 182 |
+| YOLOE-11s-seg, plain class words (first run) | 0.75 | 0.45 | 0.56 | 4 | 210 |
+| YOLO-World v2 s | 0.88 | 0.35 | 0.50 | 1 | 153 |
+| YOLO-World v2 m | 0.67 | 0.30 | 0.41 | 1 | 347 |
+
+Adding the aliases ("glass door", "staircase"…) and lower door/stairs thresholds raised door
+recall from 4/10 to 9/10 and stairs from 2/6 to 4/6.
 
 Each detector gets its own class file `server/models/<base>-custom-<hash of classes>.pt`. YOLOE
 needs its text encoder `mobileclip_blt.ts` (572 MB) in `server/` only to (re)build that file,
@@ -364,22 +388,23 @@ i.e. once, and again if `YOLO_CLASSES` changes.
 ```
 voice-assistant-with-eyes/
 ├── README.md               # overview + how to run on Windows
-├── CLAUDE.md               # rules and conventions for the code assistant
 ├── docs/
 │   ├── ARCHITECTURE.md     # this file
-│   ├── TEAM.md             # who built what
-│   ├── PRESENTATION.md     # slide outline
+│   ├── DATABASE.md         # the multimedia database explained
+│   ├── presentation.pptx   # the slides (speaker notes inside)
 │   └── project-brief.pdf
-├── mobile/                 # Flutter app (lib/, test/)
+├── mobile/                 # Flutter app (lib/, test/, android/)
 ├── mediamtx/
-│   └── mediamtx.yml
+│   └── mediamtx.yml        # (mediamtx.exe goes here, git-ignored)
 ├── server/
 │   ├── app/
 │   │   ├── main.py         # FastAPI routes, starts the pipeline
 │   │   ├── config.py       # all thresholds, model names, keys from .env
-│   │   ├── ingest.py       # RTSP reading, frame selection, vision worker thread
+│   │   ├── ingest.py       # RTSP reading, frame selection, two vision lanes
+│   │   ├── enhance.py      # brighten dark / sharpen slightly blurry frames
 │   │   ├── privacy.py      # face detection + blur (no recognition)
 │   │   ├── vision.py       # EasyOCR + YOLOE + caption
+│   │   ├── alerts.py       # "Stairs ahead." / "Door ahead." for /events and /alerts
 │   │   ├── embeddings.py   # multilingual sentence embeddings
 │   │   ├── db.py           # every SQL query (Postgres + pgvector)
 │   │   ├── migrate.py      # applies migrations/*.sql once each
@@ -387,32 +412,23 @@ voice-assistant-with-eyes/
 │   │   ├── languages.py    # EN/FR/AR texts, keywords, "safe" patterns
 │   │   ├── storage.py      # frame JPEGs in MinIO (or frames/ on disk): save, load, delete
 │   │   └── retention.py    # delete old frames (rows + images)
-│   ├── migrations/
-│   ├── setup_database.sql
+│   ├── migrations/         # 0001 tables, 0002 pg_trgm, 0003 drop unused index
+│   ├── setup_database.sql  # one-time: role, database, extensions
 │   ├── requirements.txt
 │   └── .env.example
 ├── benchmarks/             # tests only, imports server/app (see benchmarks/README.md)
 │   ├── settings.py         # models compared, rate limits, folders
-│   ├── core.py             # benchmark logic (models, detectors, OCR, enhancement, retrieval)
+│   ├── core.py             # benchmark logic (models, detectors, enhancement, retrieval)
 │   ├── api.py              # /benchmark/* routes, own FastAPI app (port 8001)
 │   ├── cli.py              # run a benchmark on a folder of pictures → .xlsx
 │   ├── excel.py            # result → formatted .xlsx (+ Pictures sheet)
 │   ├── images/             # test pictures (gitignored)
 │   └── results/            # Excel results
-├── tests/                  # latency / accuracy scripts against the running server
+├── tests/                  # latency / accuracy scripts against the running server (TEST_PLAN.md, results.md)
 └── dashboard/              # React + Vite (src/, .env.example)
 ```
 
-## 11. Team ownership
-
-| Area | Owner | Branch prefix |
-|---|---|---|
-| Mobile app, streaming, dashboard, warnings (app), tests, docs | Member A — Samer El Murr | `feature/mobile-*`, `feature/dashboard-*`, `docs/*` |
-| Backend: ingest, images, multimedia DB, AI assistant, API | Member B — Mario Bouissa | `backend`, `feature/vision-*`, `feature/db-*`, `feature/assistant-*` |
-
-Details: [TEAM.md](TEAM.md).
-
-## 12. Build order and status
+## 11. Build order and status
 
 1. ✅ MediaMTX running; publish from a browser/phone to `/cam`; view it.
 2. ✅ `ingest.py` reads RTSP and saves selected frames (with faces blurred).
@@ -421,13 +437,12 @@ Details: [TEAM.md](TEAM.md).
 5. ✅ Flutter app: stream + voice question + spoken answer (EN/FR/AR).
 6. ✅ Dashboard: live view, status, timeline with images, Q&A history.
 7. Bonuses: ✅ warnings in the app · ✅ `/events` warnings on the server · ✅ image enhancement.
-8. ⬜ Tests: latency, retrieval quality, answer accuracy, user feedback
-   (scripts in `tests/`, ✅ `benchmarks/` folder for model / detector / OCR / enhancement / retrieval comparisons).
+8. ✅ `benchmarks/`: answer model and detector comparisons (§9) · ⬜ live test session
+   (latency, answer accuracy, user feedback: scripts in `tests/`, results in `tests/results.md`).
 
-## 13. Deliverables checklist
+## 12. Deliverables checklist
 
 - [x] Code in Git with README
-- [ ] Short presentation (outline in [PRESENTATION.md](PRESENTATION.md))
+- [x] Short presentation ([presentation.pptx](presentation.pptx), speaker notes inside)
 - [ ] Test results: speed, search quality, answer accuracy, feedback
 - [ ] Live demo + questions for each member
-- [x] Team responsibilities ([TEAM.md](TEAM.md))

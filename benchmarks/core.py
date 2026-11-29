@@ -2,14 +2,13 @@
 
 What can be compared:
   - enhancement      OCR + YOLO on the original image vs the enhanced image (enhance.py)
-  - ocr              EasyOCR vs RapidOCR, whole frame vs YOLO sign crops (speed + words read)
   - objects          object detectors compared (YOLOE-11s live, YOLO-World s / m): accuracy, alerts, speed
   - keys             does every Gemini API key work with each model?
-The Excel files also get a "Pictures" sheet (thumbnails with the detected boxes drawn).
   - models           several Gemini models answering the same question on the same images
   - full             both at once: every model on the original AND the enhanced image
   - retrieval        does the embedding search find the right image for each question?
   - frame selection  would the ingest pipeline keep or drop each image, and why?
+The Excel files also get a "Pictures" sheet (thumbnails with the detected boxes drawn).
 
 Rules (same as the live system):
   - Faces are blurred right after decoding, before OCR, YOLO or any model sees the image.
@@ -692,81 +691,6 @@ def run_retrieval(images, questions, language):
             "first tries an OCR keyword match, which this test does not include."}
     return _result("retrieval", info, {"Summary": summary, "Questions": rows,
                                        "Images": image_rows, "Errors": errors})
-
-
-OCR_VARIANTS = [("easyocr", "frame"), ("rapidocr", "frame"), ("easyocr", "crops"), ("rapidocr", "crops")]
-
-
-def ocr_variant(frame, boxes, language, engine, area):
-    """One OCR variant on one frame: engine (easyocr/rapidocr) × area (whole frame / sign crops).
-    Returns {"text", "conf", "ms", "error"}."""
-    started = time.monotonic()
-    try:
-        if area == "crops":
-            text, conf = vision.run_ocr_on_crops(frame, boxes, language, engine) if boxes else ("", None)
-        else:
-            text, conf = vision.run_ocr(frame, language, engine)
-    except ImportError:
-        return {"text": "", "conf": None, "ms": None, "error": "rapidocr_onnxruntime is not installed"}
-    return {"text": text, "conf": conf, "ms": int((time.monotonic() - started) * 1000), "error": ""}
-
-
-def ocr_row(image, frame, language, expected):
-    """One row of the OCR comparison: every variant on the same image."""
-    objects = vision.detect_objects(frame)
-    boxes = vision.sign_boxes(objects)
-    row = {"image": image["name"], "sign_boxes": len(boxes), "objects": vision.build_caption(objects)}
-    for engine, area in OCR_VARIANTS:
-        result = ocr_variant(frame, boxes, language, engine, area)
-        prefix = f"{engine}_{area}"
-        row[f"{prefix}_text"] = result["error"] or result["text"]
-        row[f"{prefix}_words"] = len(result["text"].split())
-        row[f"{prefix}_conf"] = result["conf"]
-        row[f"{prefix}_ms"] = result["ms"]
-        if expected:
-            row[f"{prefix}_found"] = bool(result["text"]) and find_expected(result["text"], expected) is not None
-    return row
-
-
-def summarize_ocr(rows, expected):
-    """One summary row per OCR variant: speed, how often it read something, words, accuracy."""
-    summary = []
-    for engine, area in OCR_VARIANTS:
-        prefix = f"{engine}_{area}"
-        timed = [r for r in rows if r[f"{prefix}_ms"] is not None
-                 and (area == "frame" or r["sign_boxes"])]  # crops: only images with a sign box
-        avg_ms = _mean((r[f"{prefix}_ms"] for r in timed), 0)
-        item = {
-            "engine": engine, "area": area, "images": len(timed),
-            "images_with_text": sum(1 for r in timed if r[f"{prefix}_words"]),
-            "avg_words": _mean(r[f"{prefix}_words"] for r in timed),
-            "avg_conf": _mean((r[f"{prefix}_conf"] for r in timed if r[f"{prefix}_conf"]), 3),
-            "avg_ms": avg_ms,
-            # how many frames per minute this variant could read, one after the other
-            "frames_per_minute": round(60000 / avg_ms, 1) if avg_ms else None,
-        }
-        if expected:
-            item["expected_found"] = sum(1 for r in timed if r[f"{prefix}_found"])
-            item["accuracy_pct"] = _pct(item["expected_found"], len(timed))
-        summary.append(item)
-    return summary
-
-
-def run_ocr_engines(images, language, expected, use_enhancement):
-    """EasyOCR vs RapidOCR (ONNX), on the whole frame vs only the YOLO sign crops."""
-    rows, errors = [], []
-    for image in images:
-        if image["error"]:
-            errors.append(_error_row(image))
-            continue
-        frame = enhanced_version(image["frame"], "auto")[0] if use_enhancement else image["frame"]
-        rows.append(ocr_row(image, frame, language, expected))
-    info = {"language": language, "expected": ", ".join(expected),
-            "enhancement": "auto" if use_enhancement else "off",
-            "note": "RapidOCR is only used for the Latin reader (en/fr); for Arabic both engines "
-                    "are EasyOCR. Crops = only images where YOLO saw a sign/door box."}
-    return _result("ocr", info, {"Summary": summarize_ocr(rows, expected), "OCR": rows,
-                                 "Errors": errors})
 
 
 def run_frame_selection(images):

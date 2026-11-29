@@ -6,8 +6,8 @@ This plan says what we measure, how, and what counts as a pass. Results go in
 
 ## Setup
 
-- **Server laptop** (Member B): MediaMTX + backend running (`uvicorn app.main:app --host 0.0.0.0 --port 8000`).
-- **Test laptop** (Member A, can be the same laptop): Python 3 only. The scripts use the
+- **Server laptop**: MediaMTX + backend running (`uvicorn app.main:app --host 0.0.0.0 --port 8000`).
+- **Test laptop** (can be the same laptop): Python 3 only. The scripts use the
   **standard library only** and talk to the backend **over HTTP**, so nothing else is installed.
 - **Phone**: the Flutter app streaming (Start streaming), same Wi-Fi as both laptops.
 - Find the server IP with `ipconfig` on the server laptop. Check it from the test laptop:
