@@ -3,7 +3,7 @@
 //   state         = current text, e.g. "Live" or "Stream lost — retrying…"
 //   onStateChange = function to update it
 //   warning       = the latest alert ({ text }) or null: shown as an orange strip for 8 s
-// The video box is PORTRAIT (9:16, like the phone camera) and the video FILLS it
+// The video box is PORTRAIT (3:4, at most 70% of the window height) and the video FILLS it
 // (object-fit: cover in App.css): cropped at the edges, no grey bars, never stretched.
 import { useEffect, useRef } from 'react'
 import { startWhep } from '../whep.js'

@@ -1,6 +1,6 @@
 // Main page: loads the data and places the panels ("tall video left" layout).
 //   Header:   title · Live pill · "Backend connected · 2 fps · model …"
-//   Main row: [Live camera, portrait]  [4 status cards + Q&A history]   (wraps when narrow)
+//   Main row: [Live camera ~45%, 3:4]  [4 status cards + Q&A history]   (stacks when narrow)
 //   Bottom:   frame timeline (scrolls sideways, newest last)
 import { useEffect, useState } from 'react'
 import { getStatus, getFrames, getQa, subscribeAlerts } from './api.js'
@@ -9,6 +9,14 @@ import LiveVideo from './components/LiveVideo.jsx'
 import StatusCards, { streamLabel } from './components/StatusCards.jsx'
 import QaHistory from './components/QaHistory.jsx'
 import FrameTimeline from './components/FrameTimeline.jsx'
+
+// The most recent Q&A entry (latest asked_at), whatever order the list arrives in.
+function newestQa(items) {
+  return items.reduce(
+    (newest, item) => (!newest || new Date(item.asked_at) > new Date(newest.asked_at) ? item : newest),
+    null,
+  )
+}
 
 // The small line on the right of the header, from GET /status.
 function backendLine(status, backendOk) {
@@ -74,7 +82,7 @@ export default function App() {
         <div className="main-row">
           <LiveVideo state={videoState} onStateChange={setVideoState} warning={warning} />
           <div className="side">
-            <StatusCards status={status} videoState={videoState} lastQa={qa[0]} />
+            <StatusCards status={status} videoState={videoState} lastQa={newestQa(qa)} />
             <QaHistory items={qa} />
           </div>
         </div>
