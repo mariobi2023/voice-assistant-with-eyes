@@ -1,23 +1,27 @@
-// Main screen: status text, camera preview, the big Start / Stop button,
-// the big Ask button (AskPanel) and the proactive warnings (WarningClient).
+// Main screen, "full-screen camera" layout:
+//   - the camera preview fills the whole screen (navy background if the preview is OFF)
+//   - top bar on top of it: status (dot + "Live"…) and the Settings gear
+//   - orange warning banner under the top bar ("Door ahead.   3 s ago"), gone after 8 s
+//   - bottom sheet: last question/answer + round Start/Stop button + big Ask pill
+// The proactive warnings come from WarningClient; questions go through AskPanel.
 //
 // Usable without looking at the screen:
 //   - VOLUME UP = Ask (hardware_keys.dart + MainActivity.kt), while the app is open.
-//   - TalkBack OFF: a tap ANYWHERE on the screen = Ask (except Settings and Start/Stop).
+//   - TalkBack OFF: a tap anywhere on the CAMERA AREA = Ask (not on the top bar or bottom sheet).
 //     TalkBack ON: normal accessible buttons only, so TalkBack gestures keep working.
 //   - Streaming starts by itself when the app opens (if a server IP is set), and the
 //     result is spoken: "Streaming started" or why it failed.
 //   - The first time, the app says "Press volume up to ask a question.".
 import 'dart:async';
 
-import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:flutter/services.dart' show HapticFeedback, SystemUiOverlayStyle;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ask_panel.dart';
 import 'hardware_keys.dart';
 import 'languages.dart';
-import 'main.dart' show kAccent, kOk, kWarn;
+import 'main.dart' show kAccent, kBackground, kOk, kWarn;
 import 'settings.dart';
 import 'voice_service.dart';
 import 'warning_client.dart';
@@ -52,11 +56,12 @@ class _StreamScreenState extends State<StreamScreen> {
   bool _announceStart = false; // speak "Streaming started" / failed once per start
   WarningStatus _warningStatus = WarningStatus.off;
   String _lastWarning = '';
+  DateTime? _warningAt; // when the last warning arrived (for "3 s ago")
+  Timer? _warningTimer; // ticks every second while the banner is shown
   bool _showPreview = true; // "Show camera preview" in Settings
 
-  // Share of the screen height used by the camera preview. Fixed, so it never
-  // shrinks when the answer text is long (the answer scrolls instead).
-  static const double _previewShare = 0.42;
+  // The banner disappears this long after the warning arrived.
+  static const _bannerDuration = Duration(seconds: 8);
 
   @override
   void initState() {
@@ -80,6 +85,7 @@ class _StreamScreenState extends State<StreamScreen> {
         _showError('Connection lost');
         _whip.stop();
         _preview.srcObject = null;
+        _clearWarningBanner();
       }
     };
   }
@@ -108,6 +114,7 @@ class _StreamScreenState extends State<StreamScreen> {
 
   @override
   void dispose() {
+    _warningTimer?.cancel();
     HardwareKeys.stop();
     _warnings.stop();
     _voice.stopListening();
@@ -135,8 +142,32 @@ class _StreamScreenState extends State<StreamScreen> {
   // speak() puts it in the queue: if an answer is being spoken, the warning comes right after.
   void _onWarning(Warning warning) {
     _vibrateStrongly();
-    setState(() => _lastWarning = warning.text);
+    _showWarningBanner(warning.text);
     unawaited(_voice.speak(warning.text, warning.language));
+  }
+
+  // Show the orange banner and refresh its "N s ago" every second; hide it after 8 s.
+  void _showWarningBanner(String text) {
+    _warningTimer?.cancel();
+    setState(() {
+      _lastWarning = text;
+      _warningAt = DateTime.now();
+    });
+    _warningTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      if (DateTime.now().difference(_warningAt!) >= _bannerDuration) {
+        _clearWarningBanner();
+      } else {
+        setState(() {}); // redraw "N s ago"
+      }
+    });
+  }
+
+  // Hide the banner (after 8 s, or when streaming stops).
+  void _clearWarningBanner() {
+    _warningTimer?.cancel();
+    _warningTimer = null;
+    if (mounted) setState(() => _lastWarning = '');
   }
 
   // Three vibrations in a row: different from the single buzz of the Ask button,
@@ -178,6 +209,7 @@ class _StreamScreenState extends State<StreamScreen> {
     _announceStart = false;
     await _whip.stop();
     _preview.srcObject = null;
+    _clearWarningBanner();
     setState(() => _status = StreamStatus.idle);
   }
 
@@ -209,113 +241,160 @@ class _StreamScreenState extends State<StreamScreen> {
         _ => Colors.white,
       };
 
+  // Colour of the small dot next to the status.
+  Color get _dotColor => switch (_status) {
+        StreamStatus.live => kOk,
+        StreamStatus.connecting => kAccent,
+        StreamStatus.error => kWarn,
+        StreamStatus.idle => Colors.white54,
+      };
+
   @override
   Widget build(BuildContext context) {
     final streaming = _status == StreamStatus.connecting || _status == StreamStatus.live;
     // true when TalkBack (or another screen reader) is on.
     final talkBackOn = MediaQuery.of(context).accessibleNavigation;
+    final screenHeight = MediaQuery.sizeOf(context).height;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Voice Assistant'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.settings, size: 36),
-            tooltip: 'Settings', // read aloud by TalkBack
-            onPressed: streaming ? null : _openSettings,
-          ),
-        ],
-      ),
-      // SafeArea: keeps the Ask button above Android's navigation bar.
-      body: SafeArea(
-        // TalkBack OFF: a tap anywhere on the body = Ask. The Start/Stop and Ask buttons are
-        // deeper in the tree, so they win their own taps. The Settings icon is in the app bar,
-        // outside this area. TalkBack ON: no tap-anywhere (TalkBack uses taps to read things).
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque, // empty space reacts too
-          excludeFromSemantics: true, // invisible to TalkBack
-          onTap: talkBackOn ? null : _askHandsFree,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            // LayoutBuilder gives the real height available, to size the preview from it.
-            child: LayoutBuilder(
-              builder: (context, constraints) => Column(
+    // Light status-bar icons (clock, battery) on our dark top bar.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: kBackground, // seen when the preview is OFF or before the camera starts
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            // 1) Camera area = the whole screen, behind everything.
+            //    TalkBack OFF: a tap here = Ask. The top bar and the bottom sheet are drawn
+            //    on top and catch their own taps, so they never trigger Ask by accident.
+            //    TalkBack ON: no tap-anywhere (TalkBack uses taps to read things).
+            GestureDetector(
+              behavior: HitTestBehavior.opaque, // empty space reacts too
+              excludeFromSemantics: true, // invisible to TalkBack
+              onTap: talkBackOn ? null : _askHandsFree,
+              child: _showPreview
+                  // "cover": fills the screen, cropped at the edges, never stretched.
+                  ? ExcludeSemantics(
+                      child: RTCVideoView(_preview,
+                          objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
+                    )
+                  : const SizedBox.expand(), // plain navy (the Scaffold background)
+            ),
+
+            // 2) Top: status bar + warning banner.
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ..._buildStatus(),
-                  const SizedBox(height: 12),
-
-                  // Camera preview: fixed height, portrait 3:4 (only if ON in Settings).
-                  if (_showPreview) ...[
-                    SizedBox(
-                      height: constraints.maxHeight * _previewShare,
-                      child: _buildPreview(),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-
-                  _buildStartStopButton(streaming),
-                  const SizedBox(height: 12),
-
-                  // Takes all the space left: answer (scrolls if long) + Ask button at the bottom.
-                  Expanded(
-                    child: AskPanel(key: _askKey, voice: _voice, info: _buildInfo(talkBackOn)),
-                  ),
+                  _buildTopBar(streaming),
+                  if (_lastWarning.isNotEmpty) _buildWarningBanner(),
                 ],
               ),
             ),
+
+            // 3) Bottom sheet: answer + Start/Stop + Ask.
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: _buildBottomSheet(streaming, talkBackOn, screenHeight),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // Semi-transparent navy bar: status on the left, Settings gear on the right.
+  // The colour goes behind the phone's status bar; SafeArea keeps the content below it.
+  Widget _buildTopBar(bool streaming) {
+    return ColoredBox(
+      color: kBackground.withValues(alpha: 0.8),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+          child: Row(
+            children: [
+              ExcludeSemantics(
+                child: Container(
+                  width: 14,
+                  height: 14,
+                  decoration: BoxDecoration(color: _dotColor, shape: BoxShape.circle),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                // liveRegion: TalkBack announces the status every time it changes.
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _statusText,
+                    maxLines: 2, // a long error never pushes the rest down (TalkBack still reads it all)
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: _statusColor),
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.settings, size: 32),
+                color: kAccent,
+                disabledColor: Colors.white38,
+                tooltip: 'Settings', // read aloud by TalkBack
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48), // at least 44 px
+                onPressed: streaming ? null : _openSettings,
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  // Big status line ("Live", "Error: …") and the last warning, always visible.
-  List<Widget> _buildStatus() => [
-        // liveRegion: TalkBack announces the status every time it changes.
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            _statusText,
-            textAlign: TextAlign.center,
-            maxLines: 2, // a long error never pushes the rest down (TalkBack still reads it all)
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: _statusColor),
-          ),
+  // Orange banner with the last warning and its age. Not a liveRegion: the app already
+  // speaks the warning, TalkBack would read it a second time on top of our voice.
+  Widget _buildWarningBanner() {
+    final seconds = DateTime.now().difference(_warningAt ?? DateTime.now()).inSeconds;
+    const style = TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: kBackground);
+    return ColoredBox(
+      color: kWarn,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(_lastWarning, maxLines: 2, overflow: TextOverflow.ellipsis, style: style),
+            ),
+            const SizedBox(width: 12),
+            Text(seconds < 1 ? 'now' : '$seconds s ago', style: style.copyWith(fontSize: 18)),
+          ],
         ),
-        // Last warning on screen for a sighted helper. Not a liveRegion:
-        // TalkBack would read it too, on top of our own voice.
-        if (_lastWarning.isNotEmpty)
-          Text(
-            _lastWarning,
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: kWarn),
-          ),
-      ];
+      ),
+    );
+  }
 
-  // Portrait camera picture with rounded corners and a thin border.
-  // AspectRatio 3:4 + "cover": the image fills the box without being stretched.
-  Widget _buildPreview() {
-    const radius = BorderRadius.all(Radius.circular(16));
-    return ExcludeSemantics(
-      child: Center(
-        child: AspectRatio(
-          aspectRatio: 3 / 4,
-          child: Container(
-            // foregroundDecoration: the border is drawn ON TOP of the video.
-            foregroundDecoration: BoxDecoration(
-              borderRadius: radius,
-              border: Border.all(color: Colors.white54, width: 1.5),
-            ),
-            child: ClipRRect(
-              borderRadius: radius,
-              child: ColoredBox(
-                color: Colors.black, // shown before the camera starts
-                child: RTCVideoView(_preview, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
-              ),
-            ),
+  // Navy sheet with rounded top corners. SafeArea keeps the Ask button above Android's
+  // navigation bar; the colour still goes down behind it.
+  Widget _buildBottomSheet(bool streaming, bool talkBackOn, double screenHeight) {
+    return Container(
+      decoration: BoxDecoration(
+        color: kBackground.withValues(alpha: 0.92),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: AskPanel(
+            key: _askKey,
+            voice: _voice,
+            info: _buildInfo(talkBackOn),
+            leading: _buildStartStopButton(streaming),
+            // The answer scrolls inside this height, so the camera always stays visible.
+            maxAnswerHeight: screenHeight * 0.25,
           ),
         ),
       ),
@@ -324,40 +403,45 @@ class _StreamScreenState extends State<StreamScreen> {
 
   // Smaller info lines, shown under the answer (they scroll with it).
   Widget _buildInfo(bool talkBackOn) {
-    const infoStyle = TextStyle(fontSize: 18, color: Colors.white70);
+    const infoStyle = TextStyle(fontSize: 16, color: Colors.white70);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          talkBackOn ? 'Volume up = Ask' : 'Volume up or tap anywhere = Ask',
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 20, color: kAccent),
+          talkBackOn ? 'Volume up = Ask' : 'Volume up or tap the camera = Ask',
+          style: const TextStyle(fontSize: 18, color: kAccent),
         ),
-        Text(
-          _serverIp.isEmpty ? 'No server IP set' : 'Server: $_serverIp',
-          textAlign: TextAlign.center,
-          style: infoStyle,
-        ),
-        Text(_warningsText, textAlign: TextAlign.center, style: infoStyle),
+        Text(_serverIp.isEmpty ? 'No server IP set' : 'Server: $_serverIp', style: infoStyle),
+        Text(_warningsText, style: infoStyle),
       ],
     );
   }
 
-  // One big button: Start when idle, Stop when streaming.
-  Widget _buildStartStopButton(bool streaming) => SizedBox(
-        height: 80, // large target (at least 72 px)
-        child: ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: streaming ? kWarn : kAccent,
-            foregroundColor: Colors.black,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+  // Round 72 px button: yellow with a play icon = Start, orange ring with a square = Stop.
+  // The icon's semanticLabel is what TalkBack reads ("Start streaming, button").
+  Widget _buildStartStopButton(bool streaming) {
+    return SizedBox(
+      width: 72,
+      height: 72,
+      child: ElevatedButton(
+        style: ElevatedButton.styleFrom(
+          shape: CircleBorder(
+            side: streaming ? const BorderSide(color: kWarn, width: 4) : BorderSide.none,
           ),
-          // Disabled while connecting, so the user can't press twice.
-          onPressed: _status == StreamStatus.connecting ? null : (streaming ? _stop : _start),
-          child: Text(
-            streaming ? 'Stop streaming' : 'Start streaming',
-            style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
-          ),
+          padding: EdgeInsets.zero,
+          backgroundColor: streaming ? kBackground : kAccent,
+          foregroundColor: streaming ? kWarn : kBackground,
+          disabledBackgroundColor: kBackground,
+          disabledForegroundColor: kWarn.withValues(alpha: 0.5),
         ),
-      );
+        // Disabled while connecting, so the user can't press twice.
+        onPressed: _status == StreamStatus.connecting ? null : (streaming ? _stop : _start),
+        child: Icon(
+          streaming ? Icons.stop_rounded : Icons.play_arrow_rounded,
+          size: streaming ? 36 : 44,
+          semanticLabel: streaming ? 'Stop streaming' : 'Start streaming',
+        ),
+      ),
+    );
+  }
 }

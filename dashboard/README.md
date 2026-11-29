@@ -37,4 +37,4 @@ repo root) and a camera must be publishing to `cam`
 | `src/api.js` | `getStatus()`, `getFrames()`, `getQa()`: real backend (or mock), clear error messages |
 | `src/whep.js` | Minimal WHEP client (WebRTC playback from MediaMTX) |
 | `src/App.jsx` | Loads data every 5 s and lays out the panels |
-| `src/components/` | `LiveVideo`, `StatusPanel`, `QaHistory`, `FrameTimeline` |
+| `src/components/` | `LiveVideo`, `StatusCards`, `QaHistory`, `FrameTimeline` |
