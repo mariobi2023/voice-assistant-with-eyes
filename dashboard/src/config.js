@@ -21,3 +21,9 @@ export const REQUEST_TIMEOUT_MS = 4000
 
 // How many of the newest frames the timeline shows (GET /frames?limit=...).
 export const FRAMES_LIMIT = 50
+
+// The latest warning ("Door ahead.") stays on the video this long, like on the phone.
+export const WARNING_SHOW_MS = 8000
+
+// Mock mode only: a fake warning this often, to see the orange strip without a backend.
+export const MOCK_WARNING_EVERY_MS = 20000

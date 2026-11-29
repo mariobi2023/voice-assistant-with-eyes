@@ -5,13 +5,13 @@ import 'stream_screen.dart';
 
 // Colours shared by all screens. Dark navy background, yellow accent, white text.
 // Contrast against the navy background (WCAG AA needs 4.5:1 for text):
-//   white ≈ 16:1, yellow ≈ 11:1, green ≈ 11:1, orange ≈ 6.5:1  → all pass AA.
-// Buttons use black text on yellow / white / orange (≥ 9:1).
+//   white ≈ 16:1, yellow ≈ 11:1, green ≈ 9:1, orange ≈ 7:1  → all pass AA.
+// Buttons and the warning banner use black / navy text on yellow, white or orange (≥ 7:1).
 const Color kBackground = Color(0xFF0B1D3A); // dark navy
-const Color kSurface = Color(0xFF13294D); // slightly lighter navy (cards, text fields)
+const Color kSurface = Color(0xFF13284D); // panel: slightly lighter navy (cards, text fields)
 const Color kAccent = Color(0xFFFFD400); // yellow
-const Color kOk = Color(0xFF4CFF7A); // green  → "Live"
-const Color kWarn = Color(0xFFFF8C42); // orange → "Error" and warnings
+const Color kOk = Color(0xFF3DDC84); // green  → "Live"
+const Color kWarn = Color(0xFFFF8A3D); // orange → "Error" and warnings
 
 void main() {
   runApp(const VoiceAssistantApp());

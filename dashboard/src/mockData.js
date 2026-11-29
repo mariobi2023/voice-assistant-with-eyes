@@ -54,6 +54,12 @@ export const mockFrames = [
   },
 ]
 
+// GET /events — fake alerts (same fields as the real "alert" events), used in turn.
+export const mockAlerts = [
+  { type: 'door', text: 'Door ahead.', conf: 0.72 },
+  { type: 'stairs', text: 'Stairs ahead.', conf: 0.55 },
+]
+
 // GET /qa — same columns as the "qa_log" table. Newest first.
 export const mockQa = [
   {

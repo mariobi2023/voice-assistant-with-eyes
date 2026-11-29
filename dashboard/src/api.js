@@ -1,8 +1,8 @@
 // Functions the panels use to get data from the FastAPI backend (server/app/main.py).
 // While USE_MOCK is true they return fake data instead.
 // Every failure becomes an Error with a clear message the page can show as it is.
-import { API_BASE, FRAMES_LIMIT, REQUEST_TIMEOUT_MS, USE_MOCK } from './config.js'
-import { mockStatus, mockFrames, mockQa } from './mockData.js'
+import { API_BASE, FRAMES_LIMIT, MOCK_WARNING_EVERY_MS, REQUEST_TIMEOUT_MS, USE_MOCK } from './config.js'
+import { mockAlerts, mockStatus, mockFrames, mockQa } from './mockData.js'
 
 // FastAPI errors look like {"detail": "text"} or, for bad parameters (422),
 // {"detail": [{...}, ...]}. Return a short readable text.
@@ -53,6 +53,29 @@ export function getFrames() {
 // GET /qa → list of past questions and answers, newest first
 export function getQa() {
   return USE_MOCK ? Promise.resolve(mockQa) : getJson('/qa')
+}
+
+// Live warnings from GET /events (Server-Sent Events, the same stream the phone uses).
+// Calls onAlert({ id, type, text, conf, ... }) for each new alert. Returns a function that
+// closes the connection. The browser's EventSource reconnects by itself if the line drops.
+// Read-only: the dashboard listening does not take the alerts away from the phone.
+export function subscribeAlerts(onAlert) {
+  if (USE_MOCK) {
+    let n = 0
+    const timer = setInterval(() => {
+      onAlert({ id: ++n, ...mockAlerts[n % mockAlerts.length] })
+    }, MOCK_WARNING_EVERY_MS)
+    return () => clearInterval(timer)
+  }
+  const source = new EventSource(`${API_BASE}/events`)
+  source.addEventListener('alert', (event) => {
+    try {
+      onAlert(JSON.parse(event.data))
+    } catch {
+      // broken JSON: ignore this one alert
+    }
+  })
+  return () => source.close()
 }
 
 // URL of a frame's image: GET /frames/{id}/image (404 once retention deleted it)
