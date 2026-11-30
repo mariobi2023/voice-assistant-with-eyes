@@ -46,6 +46,13 @@ def embed_text(text):
         return model.encode(text, normalize_embeddings=True)
 
 
+def embed_texts(texts):
+    """Normalized embeddings of several texts at once (one model call: faster than one by one)."""
+    model = get_model()
+    with _lock:
+        return model.encode(list(texts), normalize_embeddings=True)
+
+
 def build_frame_text(ocr_text, caption):
     """The text we embed for a frame: what was written + what was seen."""
     parts = []

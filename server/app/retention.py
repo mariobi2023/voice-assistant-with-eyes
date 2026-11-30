@@ -1,54 +1,28 @@
-"""Retention: automatically delete old frames — database rows AND image files.
+"""Retention: automatically delete old frames — database rows AND images.
 
 Every RETENTION_CHECK_SECONDS a background thread:
-  1. deletes frame rows older than RETENTION_MINUTES and their JPEG files;
-  2. sweeps frames/ for leftover JPEGs older than that (e.g. a file saved while the DB was down),
-     so no image is ever kept longer than allowed.
+  1. deletes frame rows older than RETENTION_MINUTES and their images;
+  2. sweeps the image storage (MinIO bucket or frames/ folder, see storage.py) for leftover
+     images older than that (e.g. one saved while the DB was down), so no image is ever kept
+     longer than allowed.
 """
 import logging
 import threading
-import time
 
-from app import config, db
+from app import config, db, storage
 
 log = logging.getLogger("retention")
 
 
-def delete_file(relative_path):
-    """Delete one frame file (path relative to server/). Returns True if a file was removed."""
-    full_path = (config.SERVER_DIR / relative_path).resolve()
-    if config.FRAMES_DIR.resolve() not in full_path.parents:
-        log.warning("Refusing to delete a file outside frames/: %s", relative_path)
-        return False
-    try:
-        full_path.unlink()
-        return True
-    except FileNotFoundError:
-        return False  # already gone: nothing to do
-
-
-def sweep_old_files(max_age_seconds):
-    """Delete JPEGs in frames/ whose file time is older than max_age_seconds. Returns how many."""
-    if not config.FRAMES_DIR.exists():
-        return 0
-    cutoff = time.time() - max_age_seconds
-    removed = 0
-    for path in config.FRAMES_DIR.glob("*.jpg"):
-        if path.stat().st_mtime < cutoff:
-            path.unlink(missing_ok=True)
-            removed += 1
-    return removed
-
-
 def run_retention_once():
-    """One cleanup pass. Returns (rows deleted, files deleted)."""
+    """One cleanup pass. Returns (rows deleted, images deleted)."""
     paths = db.delete_frames_older_than(config.RETENTION_MINUTES)  # rows first...
-    files = sum(delete_file(p) for p in paths)                      # ...then their files
-    files += sweep_old_files(config.RETENTION_MINUTES * 60)         # ...then any leftovers
-    if paths or files:
-        log.info("Retention: deleted %d rows and %d files older than %s min",
-                 len(paths), files, config.RETENTION_MINUTES)
-    return len(paths), files
+    images = storage.delete_frames(paths)                           # ...then their images
+    images += storage.delete_older_than(config.RETENTION_MINUTES * 60)  # ...then any leftovers
+    if paths or images:
+        log.info("Retention: deleted %d rows and %d images older than %s min",
+                 len(paths), images, config.RETENTION_MINUTES)
+    return len(paths), images
 
 
 def _retention_loop(stop_event):
@@ -57,7 +31,8 @@ def _retention_loop(stop_event):
         try:
             run_retention_once()
         except Exception:
-            log.exception("Retention pass failed, will retry")  # e.g. DB briefly down: keep the thread alive
+            # e.g. DB or MinIO briefly down: keep the thread alive, retry next time
+            log.exception("Retention pass failed, will retry")
         stop_event.wait(config.RETENTION_CHECK_SECONDS)
 
 
@@ -65,6 +40,6 @@ def start_retention_thread(stop_event):
     """Start the cleanup loop in a background (daemon) thread."""
     thread = threading.Thread(target=_retention_loop, args=(stop_event,), name="retention", daemon=True)
     thread.start()
-    log.info("Retention started: keeping frames for %s min, checking every %s s",
-             config.RETENTION_MINUTES, config.RETENTION_CHECK_SECONDS)
+    log.info("Retention started: keeping frames for %s min, checking every %s s (storage: %s)",
+             config.RETENTION_MINUTES, config.RETENTION_CHECK_SECONDS, config.STORAGE)
     return thread

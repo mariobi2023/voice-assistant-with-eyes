@@ -4,19 +4,22 @@ Reads the camera stream from MediaMTX (RTSP), checks about SAMPLE_FPS frames per
 and keeps only frames that are:
   1. sharp enough  (Laplacian variance >= SHARPNESS_MIN), and
   2. a new scene   (pHash distance to the last kept frame >= HASH_MIN).
-Kept frames are saved as JPEG in server/frames/ and as a row in the frames table.
-A second thread (VisionWorker) then adds OCR text, objects, caption and embedding to the row.
+Dark frames are brightened (before check 1) and slightly blurry ones sharpened (enhance.py).
+Kept frames are saved as JPEG (in MinIO or server/frames/, see storage.py) and as a row in the frames table.
+The VisionWorker then adds objects, caption, OCR text and embedding to the row in two lanes:
+a fast lane (YOLO, creates "Stairs ahead." / "Door ahead." alerts right away, see alerts.py)
+and a slow lane (OCR), so slow OCR never delays an alert.
 
 Everything runs in background threads, so the web server (/ask) is never blocked.
 Test on its own:   python -m app.ingest   (ingest + vision + database + retention)
 """
 import logging
 import os
-import queue
 import socket
 import sys
 import threading
 import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
 
 import cv2
@@ -24,7 +27,7 @@ import imagehash
 import numpy as np
 from PIL import Image
 
-from app import config, db, embeddings, privacy, retention, vision
+from app import alerts, config, db, embeddings, enhance, privacy, retention, storage, vision
 from app.migrate import apply_migrations
 
 log = logging.getLogger("ingest")
@@ -106,19 +109,40 @@ def compute_phash(frame):
     return imagehash.phash(Image.fromarray(rgb))
 
 
-def save_jpeg(frame, captured_at):
-    """Save the frame as frames/<timestamp>.jpg and return the path relative to server/."""
-    config.FRAMES_DIR.mkdir(parents=True, exist_ok=True)
-    filename = captured_at.strftime("%Y%m%d_%H%M%S_%f")[:-3] + ".jpg"  # e.g. 20261116_153012_123.jpg
-    full_path = config.FRAMES_DIR / filename
-    cv2.imwrite(str(full_path), frame, [cv2.IMWRITE_JPEG_QUALITY, config.JPEG_QUALITY])
-    return full_path.relative_to(config.SERVER_DIR).as_posix()  # "frames/2026...jpg"
+def check_and_enhance(frame):
+    """Enhancement + sharpness check on one (resized) frame. Does not change `frame`.
+    Returns a dict: frame (maybe enhanced), brightness (of the ORIGINAL frame), sharpness
+    (after brightening), enhanced, steps (list of what was done), drop_reason (None = keep).
+    Used by the ingest thread and by the benchmark (same decision in both)."""
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    brightness = measure_brightness(gray)  # of the ORIGINAL frame (stored in the database)
+    steps = []
+
+    # Enhancement 1: dark? Brighten BEFORE the sharpness check: dark images have weak
+    # edges, so they would otherwise be dropped as "blurry".
+    if enhance.is_dark(brightness):
+        frame = enhance.brighten(frame)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        steps.append("brighten")
+
+    # Check 1: sharp?
+    sharpness = measure_sharpness(gray)
+    drop_reason = None
+    if sharpness < config.SHARPNESS_MIN:
+        drop_reason = f"blurry (sharpness {sharpness:.0f} < {config.SHARPNESS_MIN:.0f})"
+    # Enhancement 2: only slightly blurry? A mild unsharp mask helps OCR read the text.
+    elif enhance.is_slightly_blurry(sharpness):
+        frame = enhance.sharpen(frame)
+        steps.append("sharpen")
+
+    return {"frame": frame, "brightness": brightness, "sharpness": sharpness,
+            "enhanced": bool(steps), "steps": steps, "drop_reason": drop_reason}
 
 
 # ---------- The ingest worker ----------
 
 class Ingestor:
-    """Background thread: stream → frame selection → JPEG on disk."""
+    """Background thread: stream → frame selection → JPEG in storage."""
 
     def __init__(self, on_frame_kept=None):
         # Called as on_frame_kept(frame, info) for every kept frame
@@ -204,9 +228,10 @@ class Ingestor:
                     log.warning("Video frozen for %.0f s (sender probably changed resolution), reconnecting",
                                 config.FREEZE_SECONDS)
                     return "frozen"
-                # A copy, because process_frame may blur faces in `frame` in place.
-                self._latest = (frame.copy(), now)
-                self.process_frame(frame)
+                # process_frame may blur faces IN PLACE, so it gets a copy. The original stays
+                # untouched: it is the live picture AND _prev_frame for the freeze check above.
+                self._latest = (frame, now)
+                self.process_frame(frame.copy())
                 checked += 1
 
             # Update the measured fps every 5 seconds.
@@ -237,13 +262,12 @@ class Ingestor:
     def _select_and_keep(self, frame, captured_at, live):
         """The checks + saving (see process_frame). Runs under _keep_lock."""
         frame = resize_to_max_width(frame, config.FRAME_MAX_WIDTH)
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-
-        # Check 1: sharp?
-        sharpness = measure_sharpness(gray)
-        if sharpness < config.SHARPNESS_MIN:
-            log.info("Frame dropped: blurry (sharpness %.0f < %.0f)", sharpness, config.SHARPNESS_MIN)
+        checked = check_and_enhance(frame)
+        if checked["drop_reason"]:
+            log.info("Frame dropped: %s", checked["drop_reason"])
             return None
+        frame, sharpness = checked["frame"], checked["sharpness"]
+        brightness, enhanced = checked["brightness"], checked["enhanced"]
 
         # Check 2: new scene? (subtracting two hashes gives the number of different bits)
         frame_hash = compute_phash(frame)
@@ -254,95 +278,178 @@ class Ingestor:
                 return None
 
         # Privacy: blur faces BEFORE anything is written to disk or the database.
-        # If blurring fails we drop the frame: never store an unblurred face.
+        # If blurring fails the frame is still saved (unblurred), so the assistant keeps working;
+        # retention deletes it after RETENTION_MINUTES like every other frame.
         try:
             faces = privacy.blur_faces(frame)
-        except Exception:
-            log.exception("Frame dropped: face blurring failed")
-            return None
+        except Exception as error:
+            log.warning("Face blurring failed, frame saved WITHOUT blurring: %s", error)
+            faces = 0
 
-        # Kept: save it and remember its hash for the next comparison.
-        brightness = measure_brightness(gray)
-        image_path = save_jpeg(frame, captured_at)
+        # Kept: save it (MinIO or disk, see storage.py) and remember its hash for the next comparison.
+        try:
+            image_path = storage.save_frame(frame, captured_at)  # "frames/20261116_153012_123.jpg"
+        except Exception as error:  # one line, no traceback: this repeats while MinIO is down
+            log.warning("Frame dropped: could not save the image (is MinIO running?): %s", error)
+            return None
         self._last_hash = frame_hash
         info = {
             "captured_at": captured_at,
             "image_path": image_path,
             "sharpness": sharpness,
             "brightness": brightness,
-            "is_dark": brightness < config.DARK_MAX,  # not used yet: for dark-image enhancement
+            "enhanced": enhanced,  # saved in the database; the dashboard shows an "enhanced" tag
         }
-        log.info("Frame kept%s: %s (sharpness %.0f, brightness %.0f, %d face(s) blurred)",
-                 " (live, for a question)" if live else "", image_path, sharpness, brightness, faces)
+        log.info("Frame kept%s%s: %s (sharpness %.0f, brightness %.0f, %d face(s) blurred)",
+                 " (live, for a question)" if live else "", " (enhanced)" if enhanced else "",
+                 image_path, sharpness, brightness, faces)
 
         if self.on_frame_kept:
             try:
                 self.on_frame_kept(frame, info)
             except Exception:
                 # e.g. database down: log it, but keep reading the stream.
-                # (The JPEG stays on disk; retention's file sweep removes it later.)
+                # (The image stays in storage; retention's sweep removes it later.)
                 log.exception("Could not store kept frame %s", image_path)
         return info
 
 
 # ---------- The vision worker (OCR + YOLO + embedding) ----------
 
-class VisionWorker:
-    """Second background thread: analyzes stored frames one by one.
+class NewestSlot:
+    """A waiting place for ONE normal frame and ONE urgent frame. Putting a new frame replaces
+    an older one of the same kind still waiting: the freshest picture matters most.
+    take() gives the urgent frame first (used by the OCR lane for frames where YOLO saw a sign)."""
 
-    OCR takes 2-8 s per frame on a CPU. Doing it here, not in the Ingestor thread,
-    means slow OCR never makes us fall behind the live stream, and never blocks /ask.
+    def __init__(self):
+        self._items = {"urgent": None, "normal": None}
+        self._changed = threading.Condition()
+
+    def put(self, item, urgent=False):
+        """Store `item`; return the older item of the same kind it replaced (None if empty)."""
+        kind = "urgent" if urgent else "normal"
+        with self._changed:
+            replaced, self._items[kind] = self._items[kind], item
+            self._changed.notify()
+        return replaced
+
+    def take(self, timeout):
+        """Return the waiting item (urgent first) and remove it, or None after `timeout` seconds."""
+        with self._changed:
+            if not any(self._items.values()):
+                self._changed.wait(timeout)
+            for kind in ("urgent", "normal"):
+                if self._items[kind] is not None:
+                    item, self._items[kind] = self._items[kind], None
+                    return item
+        return None
+
+
+class VisionWorker:
+    """Analyzes stored frames in two background threads ("lanes"):
+
+    - fast lane: YOLO objects (~0.15 s) → stairs/door alerts right away → objects saved.
+      If YOLO saw a sign/door, the frame is also given to the OCR lane as URGENT, with its boxes.
+    - slow lane: OCR (seconds on a CPU) on the newest frame whenever it is free → text saved.
+      Urgent (sign) frames go first, and only their sign crops are read (much faster).
+
+    Before, both ran one after the other in ONE thread: frames waited behind slow OCR, so
+    alerts were often older than ALERT_MAX_AGE_SECONDS and thrown away. Now OCR can't delay them.
+    None of this runs in the Ingestor thread, so the live stream and /ask are never blocked.
     """
 
     def __init__(self):
-        self._queue = queue.Queue(maxsize=config.VISION_QUEUE_MAX)  # (frame_id, frame) waiting
+        self._fast_slot = NewestSlot()   # (frame_id, frame, captured_at) waiting for YOLO
+        # (frame_id, frame, captured_at, objects) waiting for OCR; objects only for urgent frames
+        self._ocr_slot = NewestSlot()
+        self._ocr_done = deque(maxlen=20)  # ids fully read, so a frame is not read twice
+        self._whole_empty = deque(maxlen=20)  # ids whose WHOLE frame was read and had no text
+        self._save_lock = threading.Lock()  # both lanes update the same row + its embedding
         self._stop_event = threading.Event()
-        self._thread = None
 
     def start(self):
-        """Load the models, then start the analysis thread."""
+        """Load the models, then start both lanes."""
         vision.load_models()
         embeddings.get_model()
-        self._thread = threading.Thread(target=self._run, name="vision", daemon=True)
-        self._thread.start()
+        lanes = [("vision-fast", self._fast_slot, self.detect_and_alert),
+                 ("vision-ocr", self._ocr_slot, self.read_text)]
+        for name, slot, work in lanes:
+            threading.Thread(target=self._run, args=(slot, work), name=name, daemon=True).start()
 
     def stop(self):
-        """Ask the thread to finish (it checks every second)."""
+        """Ask both lanes to finish (they check every second)."""
         self._stop_event.set()
 
-    def submit(self, frame_id, frame):
-        """Queue a frame for analysis. If the queue is full, skip the OLDEST waiting frame:
-        fresh frames matter most for 'what is in front of me'."""
-        try:
-            self._queue.put_nowait((frame_id, frame))
-        except queue.Full:
-            skipped_id, _ = self._queue.get_nowait()
-            log.info("Vision busy: frame %d skipped analysis (kept without OCR/objects)", skipped_id)
-            self._queue.put_nowait((frame_id, frame))
+    def submit(self, frame_id, frame, captured_at):
+        """Give a new frame to both lanes. A frame still waiting in a lane is replaced."""
+        if self._fast_slot.put((frame_id, frame, captured_at)):
+            log.info("YOLO busy: an older frame skipped object detection")
+        skipped = self._ocr_slot.put((frame_id, frame, captured_at, None))
+        if skipped:
+            log.debug("OCR busy: frame %d kept without text", skipped[0])  # normal on a CPU
 
-    def _run(self):
-        """Take frames from the queue and analyze them until stopped."""
+    def _run(self, slot, work):
+        """One lane: take the newest frame from its slot and analyze it, until stopped."""
         while not self._stop_event.is_set():
-            try:
-                frame_id, frame = self._queue.get(timeout=1)
-            except queue.Empty:
+            item = slot.take(timeout=1)
+            if item is None:
                 continue
             try:
-                self.analyze_and_store(frame_id, frame)
+                work(*item)
             except Exception:
-                log.exception("Vision failed for frame %d", frame_id)  # keep the thread alive
+                log.exception("Vision failed for frame %d", item[0])  # keep the thread alive
 
-    def analyze_and_store(self, frame_id, frame):
-        """OCR + objects + caption + embedding for one frame, saved into its database row."""
+    def detect_and_alert(self, frame_id, frame, captured_at):
+        """Fast lane: objects → alerts (first, so they are as fresh as possible) → save."""
         started = time.monotonic()
-        analysis = vision.analyze_frame(frame)
-        text = embeddings.build_frame_text(analysis["ocr_text"], analysis["caption"])
-        embedding = embeddings.embed_text(text)  # None if nothing was read or seen
-        if not db.update_frame_vision(frame_id, analysis, embedding):
+        objects = vision.detect_objects(frame)
+        delay = (datetime.now(timezone.utc) - captured_at).total_seconds()
+        try:
+            alerts.check_objects(frame_id, objects, captured_at)
+        except Exception:
+            log.exception("Alert check failed for frame %d", frame_id)  # still save the objects
+        if vision.has_priority_label(objects):  # a sign/door may carry text: read it first
+            self._ocr_slot.put((frame_id, frame, captured_at, objects), urgent=True)
+        caption = vision.build_caption(objects)
+        with self._save_lock:
+            row = db.update_frame_objects(frame_id, objects, caption)
+            self._save_embedding(frame_id, row)
+        log.info("Frame %d objects in %.2f s (%.1f s after capture): [%s]",
+                 frame_id, time.monotonic() - started, delay, caption)
+
+    def read_text(self, frame_id, frame, captured_at, objects=None):
+        """Slow lane: OCR (sign crops first if `objects` has signs) → save the text
+        (the embedding is rebuilt with the objects)."""
+        if frame_id in self._ocr_done:
+            return  # already read (it was waiting both as urgent and as normal)
+        whole_already_read = frame_id in self._whole_empty
+        started = time.monotonic()
+        ocr_text, ocr_conf, how = vision.read_frame_text(frame, objects,
+                                                         whole_frame=not whole_already_read)
+        # Done for good, unless a whole-frame read found nothing: then the sign crops (if YOLO
+        # saw a sign) may still read the frame later, from the urgent slot.
+        if ocr_text or objects is not None:
+            self._ocr_done.append(frame_id)
+        if not ocr_text:
+            if whole_already_read:
+                return  # still nothing: the row already says "no text", nothing to save
+            if how.startswith("frame"):
+                self._whole_empty.append(frame_id)  # don't read this whole frame again
+        with self._save_lock:
+            row = db.update_frame_ocr(frame_id, ocr_text, ocr_conf)
+            self._save_embedding(frame_id, row)
+        log.info("Frame %d OCR (%s) in %.1f s: %r", frame_id, how, time.monotonic() - started, ocr_text)
+
+    def _save_embedding(self, frame_id, row):
+        """Embed "Objects: ... Text: ..." from the row as it is NOW (both lanes' results).
+        `row` is (ocr_text, caption) returned by the update, or None if the frame was deleted."""
+        if row is None:
             log.info("Frame %d was deleted before analysis finished", frame_id)
             return
-        log.info("Frame %d analyzed in %.1f s: text=%r objects=[%s]", frame_id,
-                 time.monotonic() - started, analysis["ocr_text"], analysis["caption"])
+        text = embeddings.build_frame_text(*row)
+        embedding = embeddings.embed_text(text)  # None if nothing was read or seen yet
+        if embedding is not None:
+            db.update_frame_embedding(frame_id, embedding)
 
 
 # ---------- Starting everything together ----------
@@ -357,7 +464,7 @@ def capture_live_frame():
     if _running_ingestor is None:
         return None
     info = _running_ingestor.keep_live_frame()
-    if not info or "id" not in info:  # dropped (blurry / face blur failed) or database error
+    if not info or "id" not in info:  # dropped (blurry / storage down) or database error
         return None
     return db.get_frame(info["id"])
 
@@ -372,7 +479,7 @@ def start_pipeline():
     try:
         privacy.get_face_detector()  # load (or download) now, so the first frame is not slow
     except Exception:
-        log.exception("Face detector not available: frames will be dropped until it loads")
+        log.exception("Face detector not available: frames are saved WITHOUT blurring until it loads")
 
     vision_worker = VisionWorker()
     vision_worker.start()  # loads the models (can take ~30 s the first time: downloads)
@@ -381,7 +488,7 @@ def start_pipeline():
         """on_frame_kept: save the row right away (fast), then queue the frame for analysis."""
         info["id"] = db.insert_frame(info)
         log.info("Frame stored in database with id %d", info["id"])
-        vision_worker.submit(info["id"], frame)
+        vision_worker.submit(info["id"], frame, info["captured_at"])
 
     global _running_ingestor
     ingestor = Ingestor(on_frame_kept=store_and_queue)
