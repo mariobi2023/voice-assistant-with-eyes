@@ -1,0 +1,180 @@
+<mxfile host="Electron" agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) draw.io/28.1.2 Chrome/138.0.7204.243 Electron/37.4.0 Safari/537.36" version="28.1.2">
+  <diagram id="architecture" name="Architecture">
+    <mxGraphModel dx="1281" dy="626" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="&lt;b&gt;Voice Assistant With Eyes — system architecture&lt;/b&gt;&lt;br&gt;Stream → Remember → Ask → Answer (everything on one laptop CPU, except the Gemini API)" style="text;html=1;align=left;verticalAlign=middle;fontSize=14;" parent="1" vertex="1">
+          <mxGeometry x="40" y="20" width="900" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="mobile" value="&lt;b&gt;Mobile app (Flutter, Android)&lt;/b&gt;&lt;br&gt;&lt;br&gt;camera → flutter_webrtc&lt;br&gt;voice question → speech_to_text&lt;br&gt;spoken answer → flutter_tts&lt;br&gt;language EN / FR / AR&lt;br&gt;warnings: vibrate + speak" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#dae8fc;strokeColor=#6c8ebf;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="40" y="90" width="240" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="mediamtx" value="&lt;b&gt;MediaMTX&lt;/b&gt;&lt;br&gt;streaming server (mediamtx.exe)&lt;br&gt;&lt;br&gt;WHIP in · RTSP out · WHEP out&lt;br&gt;path /cam" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#e1d5e7;strokeColor=#9673a6;" parent="1" vertex="1">
+          <mxGeometry x="540" y="100" width="240" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="dashboard" value="&lt;b&gt;Dashboard (React 18 + Vite)&lt;/b&gt;&lt;br&gt;&lt;br&gt;live video (WHEP player)&lt;br&gt;status · frame timeline · Q&amp;amp;A history&lt;br&gt;polls the backend every 5 s" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#dae8fc;strokeColor=#6c8ebf;" parent="1" vertex="1">
+          <mxGeometry x="1060" y="100" width="260" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="backend" value="BACKEND — Python 3.12, FastAPI + Uvicorn (:8000), server/app/" style="rounded=1;whiteSpace=wrap;html=1;arcSize=2;fillColor=#f5f5f5;strokeColor=#666666;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontStyle=1;dashed=1;" parent="1" vertex="1">
+          <mxGeometry x="340" y="300" width="700" height="430" as="geometry" />
+        </mxCell>
+        <mxCell id="main" value="&lt;b&gt;main.py&lt;/b&gt; — routes: POST /ask · GET /status · /frames · /frames/{id}/image · /qa · /events (SSE) · /alerts" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666;" parent="1" vertex="1">
+          <mxGeometry x="370" y="335" width="640" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="ingest" value="&lt;b&gt;ingest.py&lt;/b&gt;&lt;br&gt;2 frames/s checked&lt;br&gt;sharp? (Laplacian) · new? (pHash)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" parent="1" vertex="1">
+          <mxGeometry x="370" y="400" width="190" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="privacy" value="&lt;b&gt;enhance.py + privacy.py&lt;/b&gt;&lt;br&gt;brighten / sharpen&lt;br&gt;faces detected (YuNet) and blurred&lt;br&gt;— no recognition —" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" parent="1" vertex="1">
+          <mxGeometry x="370" y="495" width="190" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="fast" value="&lt;b&gt;vision.py — fast lane&lt;/b&gt;&lt;br&gt;YOLOE-11s-seg objects (~0.15 s)&lt;br&gt;caption from labels" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" parent="1" vertex="1">
+          <mxGeometry x="595" y="400" width="190" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="ocr" value="&lt;b&gt;vision.py — OCR lane&lt;/b&gt;&lt;br&gt;EasyOCR [en,fr] + [ar,en]&lt;br&gt;sign crops first (1-10 s)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" parent="1" vertex="1">
+          <mxGeometry x="595" y="495" width="190" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="alerts" value="&lt;b&gt;alerts.py&lt;/b&gt;&lt;br&gt;&quot;Stairs ahead.&quot; / &quot;Door ahead.&quot;&lt;br&gt;max 1 per type / 10 s" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" parent="1" vertex="1">
+          <mxGeometry x="820" y="400" width="190" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="assistant" value="&lt;b&gt;assistant.py&lt;/b&gt;&lt;br&gt;route (text/now/move/past)&lt;br&gt;→ retrieve → Gemini&lt;br&gt;→ remove &quot;safe&quot; → log&lt;br&gt;&quot;I&#39;m not sure&quot; if weak evidence" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" parent="1" vertex="1">
+          <mxGeometry x="820" y="495" width="190" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="embed" value="&lt;b&gt;embeddings.py&lt;/b&gt;&lt;br&gt;multilingual MiniLM, 384 dims" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666;" parent="1" vertex="1">
+          <mxGeometry x="595" y="600" width="190" height="45" as="geometry" />
+        </mxCell>
+        <mxCell id="db" value="&lt;b&gt;db.py&lt;/b&gt; — every SQL query" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666;" parent="1" vertex="1">
+          <mxGeometry x="370" y="670" width="190" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="storage" value="&lt;b&gt;storage.py&lt;/b&gt; — save / load / delete JPEG" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666;" parent="1" vertex="1">
+          <mxGeometry x="595" y="670" width="190" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="retention" value="&lt;b&gt;retention.py&lt;/b&gt; — every 60 s, delete &amp;gt; 30 min" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" parent="1" vertex="1">
+          <mxGeometry x="820" y="620" width="190" height="45" as="geometry" />
+        </mxCell>
+        <mxCell id="postgres" value="&lt;b&gt;PostgreSQL 18&lt;/b&gt;&lt;br&gt;+ pgvector (HNSW) + pg_trgm&lt;br&gt;frames · qa_log" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#dae8fc;strokeColor=#6c8ebf;" parent="1" vertex="1">
+          <mxGeometry x="370" y="790" width="220" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="minio" value="&lt;b&gt;MinIO&lt;/b&gt; (:9000, console :9001)&lt;br&gt;bucket voice-assistant-frames&lt;br&gt;frame JPEGs, faces blurred" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#fff2cc;strokeColor=#d6b656;" parent="1" vertex="1">
+          <mxGeometry x="630" y="790" width="220" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="gemini" value="&lt;b&gt;Gemini API&lt;/b&gt;&lt;br&gt;gemini-3.5-flash-lite&lt;br&gt;fallback: same model, 2nd key" style="ellipse;shape=cloud;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" parent="1" vertex="1">
+          <mxGeometry x="1100" y="490" width="240" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="e_whip" value="WebRTC (WHIP) :8889&lt;br&gt;video only" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#9673a6;fontSize=11;labelBackgroundColor=#ffffff;" parent="1" source="mobile" target="mediamtx" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_whep" value="WebRTC (WHEP) :8889" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#9673a6;fontSize=11;labelBackgroundColor=#ffffff;" parent="1" source="mediamtx" target="dashboard" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_rtsp" value="RTSP :8554 (TCP), OpenCV" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#9673a6;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.25;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" parent="1" source="mediamtx" target="ingest" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="600" y="260" />
+              <mxPoint x="465" y="260" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ask" value="HTTP POST /ask&lt;br&gt;{question, language}&lt;br&gt;← {answer, confidence, frame_ids}" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeWidth=2;strokeColor=#82b366;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" parent="1" source="mobile" target="main" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_events" value="GET /events (SSE)&lt;br&gt;warnings" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#b85450;dashed=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.25;entryY=1;entryDx=0;entryDy=0;" parent="1" source="alerts" target="mobile" edge="1">
+          <mxGeometry x="0.5191" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="800" y="435" />
+              <mxPoint x="800" y="385" />
+              <mxPoint x="320" y="385" />
+              <mxPoint x="320" y="280" />
+              <mxPoint x="100" y="280" />
+            </Array>
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_poll" value="REST every 5 s&lt;br&gt;/status /frames /qa /frames/{id}/image" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeWidth=2;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" parent="1" source="dashboard" target="main" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ing_priv" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;" parent="1" source="ingest" target="privacy" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ing_fast" value="newest frame" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=#ffffff;" parent="1" source="ingest" target="fast" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_fast_ocr" value="sign / door → urgent" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=#ffffff;" parent="1" source="fast" target="ocr" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_fast_alert" value="stairs / door" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=#ffffff;" parent="1" source="fast" target="alerts" edge="1">
+          <mxGeometry x="-0.1429" y="-15" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ocr_emb" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;" parent="1" source="ocr" target="embed" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_priv_storage" value="JPEG" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.75;exitY=1;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" parent="1" source="privacy" target="storage" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="513" y="620" />
+              <mxPoint x="580" y="620" />
+              <mxPoint x="580" y="690" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_priv_db" value="row" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.25;exitY=1;exitDx=0;exitDy=0;entryX=0.25;entryY=0;entryDx=0;entryDy=0;" parent="1" source="privacy" target="db" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_emb_db" value="UPDATE row" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.75;entryY=0;entryDx=0;entryDy=0;" parent="1" source="embed" target="db" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_main_asst" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;exitX=0.95;exitY=1;exitDx=0;exitDy=0;entryX=0.9;entryY=0;entryDx=0;entryDy=0;" parent="1" source="main" target="assistant" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="978" y="385" />
+              <mxPoint x="1030" y="385" />
+              <mxPoint x="1030" y="485" />
+              <mxPoint x="991" y="485" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_asst_gem" value="2 frames as images + OCR/objects as text&lt;br&gt;25 s deadline" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeWidth=2;strokeColor=#82b366;fontSize=11;labelBackgroundColor=#ffffff;" parent="1" source="assistant" target="gemini" edge="1">
+          <mxGeometry x="-0.0526" y="35" relative="1" as="geometry">
+            <mxPoint x="-30" y="-35" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_asst_emb" value="embed question" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=#ffffff;dashed=1;exitX=0;exitY=0.6;exitDx=0;exitDy=0;entryX=1;entryY=0.3;entryDx=0;entryDy=0;" parent="1" source="assistant" target="embed" edge="1">
+          <mxGeometry x="0.123" y="-12" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_asst_db" value="search: time · meaning · trigram" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=#ffffff;dashed=1;exitX=0;exitY=0.9;exitDx=0;exitDy=0;entryX=0.8;entryY=0;entryDx=0;entryDy=0;" parent="1" source="assistant" target="db" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="805" y="585" />
+              <mxPoint x="805" y="657" />
+              <mxPoint x="522" y="657" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ret_db" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;strokeColor=#b85450;exitX=0.25;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" parent="1" source="retention" target="db" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="868" y="720" />
+              <mxPoint x="465" y="720" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ret_storage" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;strokeColor=#b85450;exitX=0;exitY=0.75;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" parent="1" source="retention" target="storage" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_db_pg" value="psycopg pool (5)" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeWidth=2;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.25;exitY=1;exitDx=0;exitDy=0;entryX=0.25;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" parent="1" source="db" target="postgres" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_st_minio" value="S3 API (minio client)" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;endFill=1;startArrow=block;startFill=1;strokeWidth=2;fontSize=11;labelBackgroundColor=#ffffff;" parent="1" source="storage" target="minio" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="rules" value="&lt;b&gt;Hard rules enforced in code&lt;/b&gt;&lt;br&gt;• No face recognition — faces only detected and blurred before saving&lt;br&gt;• Never says &quot;safe&quot; — prompt + remove_safe_claims() (server) / removeSafeClaims() (app)&lt;br&gt;• &quot;I&#39;m not sure&quot; when evidence is weak (EN / FR / AR)&lt;br&gt;• Answers only from stored frames, OCR text and detected objects&lt;br&gt;• Frames (rows + JPEGs) deleted after 30 min" style="text;html=1;align=left;verticalAlign=top;spacing=8;fillColor=#ffffff;strokeColor=#999999;rounded=1;arcSize=4;whiteSpace=wrap;fontSize=11;" parent="1" vertex="1">
+          <mxGeometry x="900" y="780" width="440" height="120" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

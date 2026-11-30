@@ -35,6 +35,10 @@ separately.
                                 MinIO object  frames/20261129_153012_123.jpg
 ```
 
+Editable diagram of the schema (tables, columns, types, relations, MinIO, indexes):
+**[database-schema.drawio](database-schema.drawio)**. Open it at <https://app.diagrams.net> or
+with the VS Code "Draw.io Integration" extension.
+
 ## 2. Tables
 
 ### `frames` — one row per kept frame

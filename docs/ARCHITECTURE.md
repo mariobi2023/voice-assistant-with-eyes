@@ -49,6 +49,9 @@ Workflow: **Stream → Remember → Ask → Answer**
                                     fallback: same model + second key
 ```
 
+Editable, more detailed version (backend modules, ports, protocols): **[architecture.drawio](architecture.drawio)**
+(open it at <https://app.diagrams.net> or with the VS Code "Draw.io Integration" extension).
+
 ## 4. Tech stack — what we used and why
 
 Everything is free and runs on a normal laptop **CPU** (no GPU, no Docker, no paid cloud
@@ -390,7 +393,9 @@ voice-assistant-with-eyes/
 ├── README.md               # overview + how to run on Windows
 ├── docs/
 │   ├── ARCHITECTURE.md     # this file
+│   ├── architecture.drawio # system diagram (draw.io)
 │   ├── DATABASE.md         # the multimedia database explained
+│   ├── database-schema.drawio  # schema diagram (draw.io)
 │   ├── presentation.pptx   # the slides (speaker notes inside)
 │   └── project-brief.pdf
 ├── mobile/                 # Flutter app (lib/, test/, android/)
